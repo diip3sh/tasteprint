@@ -1,0 +1,164 @@
+namespace capture
+
+/// What `LOOK` reads from a page.
+@derive(std.Json, Default)
+priv struct Seen {
+    title: str = ""
+    summary: str = ""
+    author: str = ""
+    handle: str = ""
+    /// The text of a post.
+    words: str = ""
+    site: str = ""
+    date: str = ""
+    /// `video` or `image` if the page says it is about one, whatever site it is on.
+    form: str = ""
+    assets: Vec<Asset> = []
+    /// How many large pictures and videos the page shows so far.
+    shown: u64 = 0
+    /// Were the words of a post found on the page?
+    is_found: bool = false
+    /// Where the browser ended up.
+    path: str = ""
+    link: str = ""
+    asks_login: bool = false
+    /// Is the page a login page and nothing else?
+    is_login: bool = false
+}
+
+priv fn look(view: View, is_post: bool) -> Seen needs { Page } fails { Problem } {
+    std.json.decode<Seen>(view.script("(() => { const IS_POST = $is_post; return $LOOK; })()")?) catch { _ => fail .Because("the page could not be read") }
+}
+
+/// Looks until the work has arrived: the page around it is often there first. With `may_be_bare` there may be nothing
+/// but words.
+priv fn look_for_piece(view: View, is_post: bool, may_be_bare: bool) -> Seen needs { Page } fails { Problem } {
+    let before: u64 = 0
+    let still: u64 = 0
+    for _ in 0..12 {
+        // A page that is just loading itself again cannot be read.
+        if (try look(view, is_post)).ok() is .Some(seen) {
+            still = if seen.shown == before { still + 1 } else { 0 }
+            if seen.shown > 0 && still >= 1 { return seen.clone() }
+            if (seen.is_found || may_be_bare) && still >= 4 { return seen.clone() }
+            before = seen.shown
+        }
+        wait_for(700, || false)
+    }
+    look(view, is_post)?
+}
+
+/// Reads a post: who wrote what from its page, and its pictures from where it stands alone.
+priv fn look_at_post(view: View, embed: str) -> Seen needs { Page } fails { Problem } {
+    let seen = look(view, true)?
+    let link = seen.link.clone()
+    let alone = try {
+        view.visit(embed)?
+        look_for_piece(view, false, true)?
+    } catch { Problem.Because(_) => return seen }
+    if seen.words.is_empty() || is_wall(seen, "") {
+        // The page may ask to log in where the embed does not. It says little besides the name of the site.
+        return Seen { site: alone.title.clone(), link, path: "", handle: "@${alone.author}", ..alone }
+    }
+    seen.assets = alone.assets.clone()
+    seen
+}
+
+/// Did the site answer with its login page instead of what was asked for?
+priv fn is_wall(seen: Seen, link: str) -> bool {
+    let path = std.text.ascii_lower_str(seen.path)
+    let was = std.text.ascii_lower_str(link)
+    if seen.is_login && !was.contains("login") && !was.contains("signin") && !was.contains("sign-in") { return true }
+    for sign in ["/login", "/signin", "/sign-in", "/signup", "/authwall", "/checkpoint"] {
+        // Someone may well save a login page for its design.
+        if path.contains(sign) && !was.contains(sign) { return true }
+    }
+    false
+}
+
+/// Stores the one work a page is about, without the page. `.None` if there is nothing on it to take.
+priv fn store_piece(view: View, seen: Seen, form: str, link: str, out: str) -> Option<library.Evidence>
+    needs { Page } fails { Problem, image.Error, std.sys.IoError } {
+    let assets: Vec<Asset> = []
+    for asset in seen.assets {
+        if assets.len() == MAX_ASSETS { break }
+        let links: Vec<str> = []
+        if asset.is_video { links = asset.links.clone() } else { for at in asset.links { for better in larger(at) { links.push(better.clone()) } } }
+        let stills: Vec<str> = []
+        for at in asset.stills { for better in larger(at) { stills.push(better.clone()) } }
+        assets.push(Asset { links, stills, is_video: asset.is_video, caption: asset.caption.clone(), seconds: asset.seconds })
+    }
+    if form == "post" {
+        let post = Post { author: seen.author.clone(), handle: seen.handle.clone(), site: seen.site.clone(), date: seen.date.clone(), words: seen.words.clone(), assets }
+        if post.assets.is_empty() && (post.words.is_empty() || post.author.is_empty()) { return .None }
+        return .Some(store_post(view, post, link, out)?)
+    }
+    let shelf = Shelf { out: out.clone(), from_: link.clone() }
+    for asset in assets {
+        // Better a few pictures than none because time ran out.
+        if !shelf.kept.is_empty() && left_ms() < 15_000 { break }
+        if shelf.collect(asset)? && shelf.repeats()? { shelf.kept.truncate(shelf.kept.len() - 1) }
+    }
+    if shelf.kept.is_empty() { return .None }
+    let is_film = shelf.kept[0].media.kind == "video"
+    .Some(shelf.close(library.Evidence {
+        form: if is_film && form == "image" { "video" } else { form.clone() }
+        title: seen.title.clone(), summary: seen.summary.clone(), author: seen.author.clone(), text: seen.summary.clone()
+    })?)
+}
+
+/// The parts Magpie reads of an oEmbed answer, the standard way for a site to describe one of its pages.
+@derive(std.Json, Default)
+priv struct About {
+    title: str = ""
+    author_name: str = ""
+    provider_name: str = ""
+    description: Option<str> = .None
+    duration: Option<f64> = .None
+    thumbnail_url: Option<str> = .None
+}
+
+priv fn ask(address: str, out: str) -> Option<About> needs { Page } {
+    let .Some(reply) = fetch_text(address, out) else { return .None }
+    (try std.json.decode<About>(reply)).ok()
+}
+
+/// Stores what a video site tells everyone: title, author, thumbnail, and frames if it has them. `.None` if it says
+/// nothing about this one, and its page has to be read instead.
+priv fn store_film(about: str, stills: Vec<str>, frames: Vec<str>, link: str, out: str) -> Option<library.Evidence>
+    needs { Page } fails { Problem, image.Error, std.sys.IoError } {
+    let .Some(film) = ask(about, out) else { return .None }
+    let shelf = Shelf { out: out.clone(), from_: link.clone() }
+    let pictures = stills.clone()
+    if film.thumbnail_url is .Some(thumbnail) { pictures.push(thumbnail.clone()) }
+    if !shelf.collect(Asset { links: pictures, caption: film.title.clone() })? { return .None }
+    shelf.kept[0].media.seconds = film.duration ?? 0.0
+    for frame in frames {
+        if shelf.download(frame) is .Some(picture) {
+            // The site picks these by itself, and may pick black.
+            if detail(picture)? >= BLANK && difference(picture, shelf.kept[0].picture)? >= ALIKE { shelf.keep(picture, "", false)? }
+        }
+    }
+    let summary = film.description ?? ""
+    .Some(shelf.close(library.Evidence {
+        form: "video", title: film.title.clone(), author: film.author_name.clone(), text: summary.clone()
+        summary: if summary.is_empty() { by_line(film) } else { summary[..summary.floor_char_boundary(600)].clone() }
+    })?)
+}
+
+priv fn by_line(film: About) -> str {
+    if film.author_name.is_empty() { "A video on ${film.provider_name}" } else { "A video by ${film.author_name} on ${film.provider_name}" }
+}
+
+/// Stores a link to a video or picture itself. `.None` if it turns out to be a page about one.
+priv fn store_file(link: str, out: str) -> Option<library.Evidence> needs { Page } fails { Problem, image.Error, std.sys.IoError } {
+    let url = std.url.parse(link) catch { std.Malformed { .. } => return .None }
+    let path = std.text.ascii_lower_str(url.path)
+    let is_video = path.ends_with(".mp4") || path.ends_with(".m4v") || path.ends_with(".mov") || path.ends_with(".webm")
+    let shelf = Shelf { out: out.clone(), from_: link.clone() }
+    if !shelf.collect(Asset { links: [link.clone()], is_video })? { return .None }
+    let parts = url.path.split("/")
+    let name = ""
+    std.url.decode_component(parts[parts.len() - 1], mut name) catch { std.Malformed { .. } => { name = parts[parts.len() - 1].clone() } }
+    .Some(shelf.close(library.Evidence { form: if is_video { "video" } else { "image" }, title: name, summary: "A file on ${url.host}" })?)
+}

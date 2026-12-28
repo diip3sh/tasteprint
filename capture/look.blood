@@ -1,0 +1,327 @@
+namespace capture
+
+/// Hides what a site puts in front of its page: cookie banners, sign-up nags, chat bubbles. Nothing is clicked, so
+/// nothing is agreed to on anyone's behalf. Walls that ask a reader to pay or sign in to go on are left standing.
+/// Runs again before every shot, because many of these arrive late. Returns how many things it hid.
+const TIDY: str = r##"(() => {
+  const VENDORS = `#onetrust-consent-sdk, #CybotCookiebotDialog, #CybotCookiebotDialogBodyUnderlay, #usercentrics-root,
+    #usercentrics-cmp-ui, .qc-cmp2-container, #didomi-host, #truste-consent-track, .truste_overlay, .truste_box_overlay,
+    .osano-cm-window, .cky-consent-container, .cky-overlay, #cmplz-cookiebanner-container, #iubenda-cs-banner,
+    #termly-code-snippet-support, [id^="sp_message_container"], .fc-consent-root, #cookiescript_injected,
+    #axeptio_overlay, .cc-window, #cookie-law-info-bar, #hs-eu-cookie-confirmation, #transcend-consent-manager,
+    #ketch-consent-banner, .ch2-container, #shopify-pc__banner, .klaro, #credential_picker_container,
+    #intercom-container, .intercom-lightweight-app, #hubspot-messages-iframe-container, #drift-widget-container,
+    #drift-frame-controller, .crisp-client, #tidio-chat, #fc_frame, .grecaptcha-badge, iframe[src*="accounts.google.com/gsi"]`;
+  const CONSENT = /\bcookies?\b|\bconsent\b|\bgdpr\b|privacy (preferences|settings|choices)|we value your privacy/i;
+  const CHOICE = /^(accept|allow|agree|i agree|got it|ok(ay)?|reject|decline|deny|refuse|necessary only|only necessary|essential only|do not allow|manage|cookie settings|customi[sz]e|close|dismiss|understood|alle akzeptieren|akzeptieren|ablehnen|tout accepter|accepter|refuser|aceptar|rechazar|accetta|rifiuta)\b/i;
+  const NAG = /newsletter|subscribe|sign ?up|create an? (free )?account|join (us|now|for free)|log ?in|get the app|open in app|use the app|download (the|our) app|\d+% off|first order|(choose|select) your (country|region|location|language)|turn on notifications/i;
+  const WALL = /(subscribe|sign ?up|log ?in|sign ?in|register|create an? (free )?account) (to|and) (continue|keep|read|view|see|unlock)|already a subscriber|continue reading|members only/i;
+  const CHAT = /intercom|drift|crisp|zendesk|zopim|hubspot|tawk|livechat|live-chat|chat-?(widget|bubble|button|launcher)|messenger|helpscout|beacon-container|freshchat|gorgias|tidio|launcher-frame/i;
+
+  const ADS = `.ad-slot, .adsbygoogle, [id^="google_ads"], [id^="div-gpt-ad"], [id^="dfp-ad"], [data-ad-slot], [data-google-query-id],
+    iframe[src*="doubleclick.net"], [aria-label="Advertisement" i]`;
+
+  let hidden = 0, uncovered = false;
+  const gone = (el) => getComputedStyle(el).display === "none";
+  const hide = (el) => { if (!gone(el)) { el.style.setProperty("display", "none", "important"); hidden++; } };
+  const all = [];
+  const gather = (root) => { for (const el of root.querySelectorAll("*")) { all.push(el); if (el.shadowRoot) gather(el.shadowRoot); } };
+  gather(document);
+  const words = (el) => (el.innerText || el.textContent || "").trim();
+  const total = words(document.body).length;
+  const up = (el) => el.parentElement || (el.getRootNode().host ?? null);
+  // The page itself can be one fixed box. It is never a banner.
+  const isPage = (el) => el === document.body || el === document.documentElement ||
+    !!el.querySelector("main") || (total > 600 && words(el).length > total * 0.5);
+
+  for (const el of all) if (el.matches(VENDORS)) { hide(el); uncovered = true; }
+
+  // Advertisements, and the grey boxes that wait for them.
+  for (const el of all) {
+    if (gone(el) || !el.matches(ADS) || isPage(el)) continue;
+    let box = el;
+    for (let next = up(box); next && !isPage(next) && words(next).length <= words(box).length + 20 && next.querySelectorAll("img, video, h1, h2, h3").length === box.querySelectorAll("img, video, h1, h2, h3").length; next = up(next)) box = next;
+    hide(box);
+  }
+
+  // A banner anywhere: from its button up to the largest box that still only holds the banner.
+  for (const button of all) {
+    if (!button.matches("button, a, [role=button], input[type=button], input[type=submit]")) continue;
+    if (!CHOICE.test((button.innerText || button.value || button.ariaLabel || "").trim())) continue;
+    let box = up(button);
+    while (box && !isPage(box) && !CONSENT.test(words(box))) box = up(box);
+    if (!box || isPage(box) || words(box).length > 4000 || !box.getBoundingClientRect().height) continue;
+    if (box.closest("article, main p")) continue;
+    for (let next = up(box); next && !isPage(next) && words(next).length <= words(box).length + 40; next = up(next)) box = next;
+    hide(box);
+    uncovered = true;
+  }
+
+  // On a page that scrolls inside a box, a bar at the bottom stays there without being fixed.
+  const boxed = document.scrollingElement.scrollHeight <= innerHeight * 1.05;
+  const isBar = (box) => box.bottom > innerHeight - 20 && box.top > innerHeight * 0.7 && box.top < innerHeight - 20 && box.width > innerWidth * 0.9;
+  const floats = all.filter((el) => {
+    const css = getComputedStyle(el);
+    if (css.display === "none") return false;
+    return css.position === "fixed" || css.position === "sticky" || el.matches("dialog[open]") || (boxed && isBar(el.getBoundingClientRect()));
+  });
+  for (const el of floats) {
+    if (gone(el) || isPage(el)) continue;
+    const box = el.getBoundingClientRect(), text = words(el);
+    if (!box.width || !box.height) continue;
+    const frames = [...el.querySelectorAll("iframe"), ...(el.matches("iframe") ? [el] : [])];
+    const name = [el.id, el.getAttribute("class"), el.ariaLabel, ...frames.flatMap((f) => [f.id, f.name, f.title, f.src])].join(" ");
+    if (WALL.test(text)) continue;
+    const links = el.querySelectorAll("a, button").length;
+    const covers = box.left < innerWidth / 2 && box.right > innerWidth / 2 && box.top < innerHeight / 2 && box.bottom > innerHeight / 2;
+    const low = box.bottom > innerHeight - 60 && box.top > innerHeight * 0.5;
+    const isMenu = el.matches("nav, header") || !!el.querySelector("nav");
+    const consent = (CONSENT.test(text) || /cookie|consent|gdpr/i.test(name)) && text.length < 4000 && !isMenu;
+    const nag = NAG.test(text) && text.length < 1500 && !isMenu && ((covers && box.height > 120) || (low && links <= 3));
+    const chat = CHAT.test(name) && box.width < 500 && box.right > innerWidth * 0.5;
+    // A small round button in the corner: help, chat, back to the top.
+    const bubble = getComputedStyle(el).position === "fixed" && box.width <= 120 && box.height <= 120 && text.length < 20
+      && box.right > innerWidth - 140 && box.bottom > innerHeight - 140;
+    if (consent || nag || chat || bubble) { hide(el); uncovered ||= covers; }
+  }
+  if (uncovered) {
+    // What dimmed the page and stopped it from scrolling went with it.
+    for (const el of floats) {
+      const box = el.getBoundingClientRect();
+      const full = box.width >= innerWidth * 0.95 && box.height >= innerHeight * 0.95;
+      if (full && !gone(el) && !isPage(el) && !words(el) && !el.querySelector("img, video, canvas, svg, iframe") && !el.matches("canvas, video, img, iframe")
+        && getComputedStyle(el).backgroundImage === "none") hide(el);
+    }
+    for (const el of [document.documentElement, document.body]) {
+      if (/hidden|clip/.test(getComputedStyle(el).overflowY) && el.scrollHeight > innerHeight * 1.2) el.style.setProperty("overflow", "visible", "important");
+      if (getComputedStyle(el).position === "fixed") el.style.setProperty("position", "static", "important");
+    }
+  }
+  return String(hidden);
+})()"##
+
+/// The box that scrolls: the document, or for pages that scroll inside one, the largest such box.
+const SCROLLER: str = r##"const scroller = (() => {
+  const root = document.scrollingElement || document.documentElement;
+  if (root.scrollHeight > innerHeight * 1.2) return root;
+  let best = root, most = innerWidth * innerHeight * 0.5;
+  for (const el of document.querySelectorAll("body *")) {
+    if (el.scrollHeight < el.clientHeight * 1.2 || el.clientWidth * el.clientHeight < most) continue;
+    if (!/auto|scroll/.test(getComputedStyle(el).overflowY)) continue;
+    best = el; most = el.clientWidth * el.clientHeight;
+  }
+  return best;
+})();"##
+
+/// Has everything in view arrived? Pictures, videos and fonts.
+const READY: str = r##"(() => {
+  const inView = (el) => { const b = el.getBoundingClientRect(); return b.width > 40 && b.height > 40 && b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth; };
+  const waiting = [...document.querySelectorAll("img, video")].some((el) => inView(el) &&
+    (el.tagName === "IMG" ? !el.complete : el.readyState < 2 && !el.error && (el.currentSrc || el.src) && el.preload !== "none"));
+  return String(!waiting && document.fonts.status === "loaded");
+})()"##
+
+/// How far down something fixed to the top, such as a menu, covers the page. Many only show up after scrolling.
+const COVERED: str = r##"(() => {
+  let most = 0;
+  for (const x of [0.1, 0.5, 0.9]) {
+    for (let el = document.elementFromPoint(innerWidth * x, 24); el; el = el.parentElement || el.getRootNode().host) {
+      const box = el.getBoundingClientRect();
+      if (/fixed|sticky/.test(getComputedStyle(el).position) && box.height < 160 && box.width > innerWidth * 0.3) most = Math.max(most, box.bottom);
+    }
+  }
+  return String(Math.round(most));
+})()"##
+
+/// Where to stop on the way down the page: one place for each section worth a picture. Returns `Stops` as JSON.
+const SECTIONS: str = r##"(() => {
+  const H = innerHeight, W = innerWidth, from = scroller.scrollTop;
+  const last = Math.max(0, scroller.scrollHeight - H);
+  const inside = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top;
+  const sizeOf = (el) => { const b = el.getBoundingClientRect(); return { top: b.top - inside + from, w: b.width, h: b.height }; };
+  // Headings that move in word by word are made of boxes with gaps between them instead of spaces.
+  const said = (el) => {
+    const parts = [...el.querySelectorAll("*")].filter((part) => !part.childElementCount && part.textContent.trim());
+    if (el.ariaLabel || parts.length < 2 || /\s/.test(el.innerText.trim())) return el.ariaLabel || el.innerText || "";
+    const gap = parseFloat(getComputedStyle(el).fontSize) * 0.15;
+    return parts.map((part, i) => {
+      const box = part.getBoundingClientRect(), before = i && parts[i - 1].getBoundingClientRect();
+      return (i && (box.left - before.right > gap || box.top >= before.bottom - 1) ? " " : "") + part.textContent;
+    }).join("");
+  };
+  const headings = [...document.querySelectorAll("h1, h2, h3, h4")].map((el) => ({
+    top: sizeOf(el).top, size: parseFloat(getComputedStyle(el).fontSize), text: said(el).replace(/\s+/g, " ").trim().slice(0, 120),
+  })).filter((h) => h.text && h.size);
+  // The largest heading someone would see there.
+  const caption = (top) => headings.filter((h) => h.top >= top - 10 && h.top < top + H * 0.8).sort((a, b) => b.size - a.size || a.top - b.top)[0]?.text || "";
+  const blocks = [];
+  const visit = (el, depth) => {
+    const css = getComputedStyle(el);
+    if (css.display === "none" || css.visibility === "hidden" || css.position === "fixed") return;
+    const size = sizeOf(el);
+    if (el !== document.body && (size.h < H * 0.3 || size.w < W * 0.5)) return;
+    const large = [...el.children].filter((kid) => { const s = sizeOf(kid); return s.h >= H * 0.3 && s.w >= W * 0.5; });
+    if (depth < 16 && large.length && (el === document.body || size.h > H * 1.3)) return large.forEach((kid) => visit(kid, depth + 1));
+    blocks.push({ el, ...size });
+  };
+  visit(document.body, 0);
+
+  const seen = new Map();
+  for (const block of blocks) {
+    const pictures = [...block.el.querySelectorAll("img, video, canvas, svg")].reduce((sum, el) => { const s = sizeOf(el); return sum + s.w * s.h; }, 0);
+    const kind = `${block.el.tagName} ${block.el.className} ${block.el.childElementCount}`;
+    const text = (block.el.innerText || "").length;
+    block.worth = Math.min(1.5, pictures / (W * H * 0.5)) + Math.min(0.7, text / 500) + (block.el.querySelector("h1, h2, h3") ? 0.5 : 0);
+    if (!text && !pictures) block.worth = 0;
+    if (block.el.closest("footer")) block.worth *= 0.5;
+    // The third row of the same cards says no more than the first.
+    block.worth *= 0.5 ** (seen.get(kind) || 0);
+    seen.set(kind, (seen.get(kind) || 0) + 1);
+    const lead = block.h < H ? (H - block.h) / 2 : 0;
+    let stop = block.top - lead;
+    // A little further up if that would cut off the heading.
+    const above = headings.filter((h) => h.size >= 20 && h.top < stop + 10 && h.top > stop - H * 0.3).sort((a, b) => a.top - b.top)[0];
+    if (above) stop = above.top - 48;
+    block.stop = Math.round(Math.min(last, Math.max(0, stop)));
+  }
+  const stops = [{ top: 0, caption: caption(0) }];
+  const free = (top) => stops.every((stop) => Math.abs(stop.top - top) >= H * 0.7);
+  for (const block of [...blocks].sort((a, b) => b.worth - a.worth)) {
+    if (stops.length < LIMIT && block.worth > 0.3 && free(block.stop)) stops.push({ top: block.stop, caption: caption(block.stop) });
+  }
+  // Pages made of one long block get even steps instead, each moved to where something begins.
+  const starts = stops.length < LIMIT ? [...document.querySelectorAll("body *")].slice(0, 6000).map(sizeOf)
+    .filter((s) => s.h >= H * 0.2 && s.h <= H * 1.5 && s.w >= W * 0.25).map((s) => Math.round(s.top - 48)) : [];
+  for (let i = 1; i < LIMIT && stops.length < Math.min(LIMIT, 1 + last / H); i++) {
+    const step = (last * i) / (LIMIT - 1);
+    const start = starts.sort((a, b) => Math.abs(a - step) - Math.abs(b - step))[0];
+    const top = Math.round(Math.min(last, Math.max(0, Math.abs(start - step) < H * 0.4 ? start : step)));
+    if (free(top)) stops.push({ top, caption: caption(top) });
+  }
+  return JSON.stringify({ stops: stops.sort((a, b) => a.top - b.top), height: scroller.scrollHeight });
+})()"##
+
+/// What the page says it is about and the pictures and videos that take up the most of it. Returns `Seen` as JSON.
+/// Needs `IS_POST`: is the page about one post, with replies and other posts around it?
+const LOOK: str = r##"(() => {
+  const meta = (...names) => {
+    for (const name of names) for (const tag of document.querySelectorAll(`meta[property="${name}"], meta[name="${name}"]`)) {
+      if (tag.content?.trim()) return tag.content.trim();
+    }
+    return "";
+  };
+  const full = (link) => { if (!link) return ""; try { const url = new URL(link, document.baseURI); return /^https?:$/.test(url.protocol) ? url.href : ""; } catch { return ""; } };
+  const one = (value) => Array.isArray(value) ? one(value[0]) : value;
+  const linkOf = (value) => { value = one(value); return full(typeof value === "string" ? value : value?.contentUrl || value?.url || "") ; };
+  const nameOf = (value) => { value = one(value); return typeof value === "string" ? value : value?.name || value?.alternateName || ""; };
+
+  // Facts the site publishes for search engines. `roots` are the ones it is about, not those listed beside others.
+  const roots = [], facts = [];
+  const read = (value, root) => {
+    if (Array.isArray(value)) return value.forEach((v) => read(v, root));
+    if (!value || typeof value !== "object") return;
+    if (value["@type"]) { facts.push(value); if (root) roots.push(value); }
+    read(value["@graph"], false);
+    read(value.mainEntity, root);
+  };
+  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+    try { read(JSON.parse(script.textContent), true); } catch {}
+  }
+  const is = (fact, pattern) => [].concat(fact["@type"]).some((type) => pattern.test(type));
+  const WORK = /^(VideoObject|ImageObject|Photograph|VisualArtwork|Painting|SocialMediaPosting|DiscussionForumPosting)$/;
+  const work = roots.find((fact) => is(fact, WORK)) || facts.find((fact) => is(fact, /^CreativeWork$/) && fact.creator);
+  const film = facts.find((fact) => is(fact, /^VideoObject$/));
+
+  const site = meta("og:site_name");
+  const title = meta("og:title", "twitter:title") || nameOf(work) || document.title;
+  // "Name on Instagram: "words"" and "Name (@handle) • Instagram photos" are how social sites title their posts.
+  const quoted = title.match(/^(.{1,80}?) on [\w .]+: ["“]([^]*)["”]\s*$/);
+  // Instagram's embed has no such title, only the caption itself.
+  const slip = document.querySelector(".Caption")?.cloneNode(true);
+  slip?.querySelectorAll(".CaptionUsername, .CaptionComments, br").forEach((el) => el.replaceWith(el.matches("br") ? "\n" : ""));
+  const said = quoted?.[2] || meta("og:description") || slip?.textContent.trim() || "";
+
+  // The largest pictures and videos on the page, and those not much smaller. Thumbnails of other things are.
+  const shown = [];
+  // Of a post, only what stands beside its own words. Pictures further out belong to a reply. `null` if its words
+  // are nowhere to be found.
+  const near = !IS_POST ? document : (() => {
+    const start = said.replace(/\s+/g, " ").match(/[\p{L}\p{N}][^"“”…]{0,40}/u)?.[0].trim();
+    if (!start) return null;
+    const says = (el) => (el.textContent || "").replace(/\s+/g, " ").includes(start);
+    let box = document.body;
+    for (let next = box; next; next = [...next.children].find((kid) => !kid.matches("script, style, noscript") && says(kid))) box = next;
+    if (box === document.body) return null;
+    const large = (el) => [...el.querySelectorAll("img, video")].some((m) => m.getBoundingClientRect().width >= 240);
+    const most = box.textContent.length + 400;
+    while (!large(box) && box.parentElement && box.parentElement !== document.body && box.parentElement.textContent.length < most) box = box.parentElement;
+    return box;
+  })();
+  for (const el of near?.querySelectorAll("img, video") ?? []) {
+    const box = el.getBoundingClientRect(), css = getComputedStyle(el);
+    if (box.width < 240 || box.height < 160 || css.visibility === "hidden" || el.closest("header, footer, nav")) continue;
+    shown.push({ el, area: box.width * box.height, top: box.top + scrollY, left: box.left });
+  }
+  const most = Math.max(0, ...shown.map((s) => s.area));
+  const largest = (set) => (set || "").split(/,\s+/).map((part) => part.trim().split(/\s+/)).filter((part) => part[0])
+    .sort((a, b) => parseFloat(b[1] || "1") - parseFloat(a[1] || "1")).map((part) => part[0])[0];
+  const assets = [], taken = new Set();
+  const add = (asset) => {
+    asset.links = [...new Set(asset.links.map(full).filter(Boolean))];
+    asset.stills = [...new Set((asset.stills || []).map(full).filter(Boolean))];
+    if (!asset.links.length && !asset.stills.length) return;
+    const key = (asset.links[0] || asset.stills[0]).split("?")[0];
+    if (!taken.has(key)) { taken.add(key); assets.push(asset); }
+  };
+  const about = work && is(work, /^VideoObject$/) ? work : null;
+  for (const { el, area } of shown.filter((s) => s.area >= most * 0.35).sort((a, b) => a.top - b.top || a.left - b.left)) {
+    const caption = (el.alt || el.ariaLabel || "").trim().slice(0, 300);
+    if (el.tagName === "VIDEO") {
+      const same = area === most ? about : null;
+      add({
+        is_video: true, caption, seconds: Number.isFinite(el.duration) ? el.duration : 0,
+        links: [el.currentSrc, el.src, ...[...el.querySelectorAll("source")].map((s) => s.src), same?.contentUrl || ""].filter((link) => /^https?:/.test(link)),
+        stills: [el.poster, linkOf(same?.thumbnailUrl)],
+      });
+    } else {
+      const set = largest(el.srcset) || largest(el.closest("picture")?.querySelector("source")?.srcset);
+      add({ caption, links: [set, el.currentSrc || el.src] });
+    }
+  }
+  if (!assets.length && film) add({ is_video: true, links: [linkOf(film.contentUrl)], stills: [linkOf(film.thumbnailUrl)] });
+  const card = [meta("og:image:secure_url"), meta("og:image", "og:image:url"), meta("twitter:image", "twitter:image:src"), linkOf(work?.image)];
+  // A post on the page without a picture has none, and the site offers a face instead, unless it calls it large.
+  if (!assets.length && (!IS_POST || !near || meta("twitter:card") === "summary_large_image")) {
+    const clip = meta("og:video:secure_url", "og:video:url", "og:video");
+    if (/\.(mp4|mov|webm)(\?|$)/.test(clip)) add({ is_video: true, links: [clip], stills: card });
+    else add({ links: card });
+  }
+
+  const plain = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const signed = meta("twitter:title").match(/^(.{1,80}?) \((@[\w.]+)\)/) || title.match(/^(.{1,80}?) \((@[\w.-]+)\)/);
+  const maker = nameOf(work?.creator) || nameOf(work?.author) || meta("og:owners") || quoted?.[1] || signed?.[1] ||
+    (meta("author") !== site ? meta("author") : "") || document.querySelector(".UsernameText")?.innerText || "";
+  const kind = meta("og:type");
+  const alone = roots.length > 0 && !!work && roots.every((fact) => is(fact, WORK) || is(fact, /^(BreadcrumbList|Organization|WebSite|Person)$/));
+  const asks = [...document.querySelectorAll('input[type="password"]')].some((el) => el.getBoundingClientRect().height > 0);
+  const text = document.body?.innerText || "";
+  // "Icons - Name | Site" is about the icons. What follows has fields of its own.
+  const named = [site, maker].reduce((left, tail) => tail ? left.replace(new RegExp(`\\s*(\\||-|–|—|::|·|•| on )\\s*${plain(tail.trim())}\\s*$`, "i"), "") : left, title);
+  return JSON.stringify({
+    title: (named || title).slice(0, 300),
+    summary: (meta("og:description", "description") || nameOf({ name: one(work?.description) })).slice(0, 600),
+    author: maker.trim().slice(0, 120),
+    handle: signed?.[2] || "",
+    words: said.slice(0, 5000),
+    site: site.slice(0, 60),
+    date: (String(one(work?.datePublished) || one(work?.uploadDate) || meta("article:published_time")).match(/^\d{4}-\d\d-\d\d/) || [""])[0],
+    form: /^video/.test(kind) || (alone && is(work, /^VideoObject$/)) ? "video" : alone && most > innerWidth * innerHeight * 0.2 ? "image" : "",
+    assets,
+    shown: shown.length,
+    is_found: IS_POST && !!near,
+    path: location.pathname,
+    link: location.href,
+    is_login: text.length < 1500 && /^\W*(log|sign) ?in\b/i.test(document.querySelector("h1, h2, [role=heading]")?.innerText || document.title),
+    asks_login: asks || (!shown.length && text.length < 1500 && /log ?in|sign ?in/i.test(text)),
+  });
+})()"##

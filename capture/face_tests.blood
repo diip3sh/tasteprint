@@ -1,0 +1,25 @@
+namespace capture
+
+priv fn coloured(w: u32, h: u32, alpha: u8) -> image.Image {
+    let pixels: Vec<u8> = []
+    for _ in 0..w.to_u64() * h.to_u64() { for part in [200u8, 80u8, 20u8, alpha] { pixels.push(part) } }
+    image.Image { w, h, pixels }
+}
+
+test "the picture of who made it is square and small, and a tiny one is none" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/out")?
+        for (w, h, kept) in [(400u32, 400u32, true), (180, 160, true), (47, 47, false), (32, 32, false), (300, 80, false)] {
+            assert keep_face(coloured(w, h, 255), "/out")? == kept
+        }
+        // Nothing in it can be seen.
+        assert !keep_face(coloured(180, 180, 0), "/out")?
+        let _ = keep_face(coloured(180, 160, 255), "/out")?
+        let stored = image.decode(std.sys.Fs.read("/out/$FACE_FILE")?, image.Caps {})?
+        assert stored.w == FACE && stored.h == FACE
+        // A small one is not blown up, and what is see-through stays that way.
+        let _ = keep_face(coloured(64, 64, 140), "/out")?
+        let small = image.decode(std.sys.Fs.read("/out/$FACE_FILE")?, image.Caps {})?
+        assert small.w == 64 && small.pixels[3] == 140
+    }
+}

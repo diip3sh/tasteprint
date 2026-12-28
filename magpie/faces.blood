@@ -1,0 +1,100 @@
+namespace magpie
+
+// The image of a maker, as a round picture. All of them have one shape, whatever was saved.
+
+/// The disc is as large as a button. Around it is a faint line, for a white one on a white picture.
+const FACE_EDGE: f32 = 1.0
+const FACE_WIDE: f32 = ROW + 2.0 * FACE_EDGE
+const FACE_PIXELS: u32 = 60
+/// A logo without a ground of its own stands smaller on one.
+const LOGO: f32 = 18.0
+
+/// The image on the graphics card, once it is there.
+fn face_of(s: App, at: u64) -> Option<ui.ImageId> {
+    let front = s.fronts[at]
+    if front.face.is_empty() { return .None }
+    for p in s.pictures { if p.high == FACE_PIXELS && p.capture == s.items[at].captures && p.path == front.face { return p.image } }
+    .None
+}
+
+/// `cut` takes it from where the capture draws the author on the card of a post.
+fn read_face(path: str, cut: bool) -> Option<image.Image> needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let whole = image.decode(std.sys.Fs.read(path)?, image.Caps {})?
+    if !cut { return .Some(round_face(whole)?) }
+    if whole.w != 1280 || whole.h < 160 { return .None }
+    let square = part_of(whole, 64, 64, 96)
+    // A post without an image has a name there.
+    if is_blank(square) { .None } else { .Some(round_face(square)?) }
+}
+
+/// A square out of a picture.
+priv fn part_of(from: image.Image, x: u32, y: u32, side: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    for row in y..y + side {
+        for col in x..x + side { for part in 0..4u64 { pixels.push(from.pixels[((row * from.w + col) * 4).to_u64() + part]) } }
+    }
+    image.Image { w: side, h: side, pixels }
+}
+
+/// Around an author's image the card is white. If its rim is white too, there is hardly one there.
+priv fn is_blank(square: image.Image) -> bool {
+    let (white, all) = rim(square) { r, g, b, _ => r > 0.94 && g > 0.94 && b > 0.94 }
+    white * 2 > all
+}
+
+/// How many of the pixels just inside the circle in this square are like that, and how many there are.
+priv fn rim(square: image.Image, like: |f32, f32, f32, f32| -> bool) -> (u64, u64) {
+    let middle = square.w.to_f32() / 2.0
+    let found: u64 = 0
+    for step in 0..180u64 {
+        let angle = step.to_f32() * 0.034906585
+        let x = std.num.clamp(middle + angle.cos() * middle * 0.94, 0.0, square.w.to_f32() - 1.0).to_u64()
+        let y = std.num.clamp(middle + angle.sin() * middle * 0.94, 0.0, square.h.to_f32() - 1.0).to_u64()
+        let at = (y * square.w.to_u64() + x) * 4
+        if like(square.pixels[at].to_f32() / 255.0, square.pixels[at + 1].to_f32() / 255.0, square.pixels[at + 2].to_f32() / 255.0, square.pixels[at + 3].to_f32() / 255.0) { found += 1 }
+    }
+    (found, 180)
+}
+
+/// An image that is filled to its edges fills the circle. One that can be seen through is a logo, and stands on white,
+/// or on black when the logo itself is white.
+fn round_face(move square: image.Image) -> image.Image fails { image.Error } {
+    let (solid, all) = rim(square) { _, _, _, a => a > 0.9 }
+    let fills = solid * 100 >= all * 97
+    let ground = if fills || !is_light(square) { 255.0f32 } else { 17.0 }
+    let side = if fills { FACE_PIXELS - 2 * FACE_EDGE.to_u32() * SHARP.to_u32() } else { (LOGO * SHARP.to_f32()).to_u32() }
+    let small = image.resample(square, side, side, .Hamming)?
+    let from = (FACE_PIXELS - side) / 2
+    let middle = FACE_PIXELS.to_f32() / 2.0
+    let radius = ROW / 2.0 * SHARP.to_f32()
+    let pixels: Vec<u8> = []
+    for y in 0..FACE_PIXELS {
+        for x in 0..FACE_PIXELS {
+            let (across, down) = (x.to_f32() + 0.5 - middle, y.to_f32() + 0.5 - middle)
+            let far = (across * across + down * down).sqrt()
+            let inside = std.num.clamp(radius - far + 0.5, 0.0, 1.0)
+            let line = std.num.clamp(radius + FACE_EDGE * SHARP.to_f32() - far + 0.5, 0.0, 1.0) * 0.13
+            let on = x >= from && x < from + side && y >= from && y < from + side
+            let at = if on { ((y - from) * side + x - from).to_u64() * 4 } else { 0 }
+            let cover = if on { small.pixels[at + 3].to_f32() / 255.0 } else { 0.0 }
+            for part in 0..3u64 {
+                let colour = ground + ((if on { small.pixels[at + part].to_f32() } else { 0.0 }) - ground) * cover
+                // The line lies under the disc, so there is less of the disc's colour where only the line is.
+                pixels.push((colour * inside / std.num.max(inside + line * (1.0 - inside), 0.001) + 0.5).to_u8())
+            }
+            pixels.push(((inside + line * (1.0 - inside)) * 255.0 + 0.5).to_u8())
+        }
+    }
+    image.Image { w: FACE_PIXELS, h: FACE_PIXELS, pixels }
+}
+
+/// Most of what can be seen of it is nearly white.
+priv fn is_light(logo: image.Image) -> bool {
+    let (sum, all): (f32, f32) = (0.0, 0.0)
+    for at in 0..(logo.w * logo.h).to_u64() {
+        let a = logo.pixels[at * 4 + 3].to_f32() / 255.0
+        sum += a * (0.21 * logo.pixels[at * 4].to_f32() + 0.72 * logo.pixels[at * 4 + 1].to_f32() + 0.07 * logo.pixels[at * 4 + 2].to_f32()) / 255.0
+        all += a
+    }
+    all > 0.0 && sum / all > 0.85
+}

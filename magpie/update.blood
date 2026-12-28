@@ -1,0 +1,526 @@
+namespace magpie
+
+fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.desktop.Host, mac.Cocoa } {
+    match move msg {
+        .Tick => {
+            see_mac(mut s)
+            s.ticks += 1
+            if s.ticks % LOOK_AGAIN == 0 && (library.unread() ?? 0) > 0 { start_worker() }
+            if latest_revision() != s.revision { refresh(mut s) }
+        }
+        .MenuBar => if mac.take() is .Some(choice) {
+            match choice {
+                .Save => summon(mut s)
+                .Library => {
+                    s.library_visible = true
+                    mac.take_out_of_dock(TITLE)
+                }
+                .Quit => {
+                    keep_quietly(mut s)
+                    cmds.quit()
+                }
+                .RightClick => s.right_clicked = true
+                .Close => {
+                    keep_quietly(mut s)
+                    s.library_visible = false
+                }
+            }
+        }
+        .Summon => if s.panel_visible { s.panel_visible = false } else { summon(mut s) }
+        .Leave => {
+            keep_quietly(mut s)
+            cmds.quit()
+        }
+        .Window { size, front } => {
+            if size != s.size {
+                s.size = size
+                // Nothing is where it was.
+                s.places = []
+            }
+            if front && !s.front {
+                s.kinds = []
+                refresh(mut s)
+            }
+            s.front = front
+        }
+        .Typing { on } => {
+            s.typing = on
+            // Clicking beside what is being written keeps it.
+            if !on && !(s.editing is .Nothing) {
+                keep_quietly(mut s)
+                refresh(mut s)
+            }
+        }
+        .Focus => {
+            match s.cursor {
+                .Stay => {}
+                .Nowhere => cmds.focus(ui.Id.none())
+                .Search => cmds.focus(search_field())
+                .Note => cmds.focus(note_field())
+                .Tags => cmds.focus(tags_field())
+                .Bar => cmds.focus(bar_field())
+            }
+            s.cursor = .Stay
+        }
+
+        .Search { text } => {
+            // A link pasted here is meant to be saved. Searching for it would hide everything else.
+            if is_pasted_link(s.query, text) {
+                s.query = ""
+                s.draft = new_draft(s, text, "")
+                s.wants_panel = true
+            } else { s.query = text }
+            s.reveal = .Some(0)
+            refresh(mut s)
+        }
+        .Find => if s.open is .None { s.cursor = .Search }
+        .Show { kind } => {
+            s.only.kind = kind
+            s.menu = .None
+            s.reveal = .Some(0)
+            refresh(mut s)
+        }
+        .ShowAll => {
+            show_all(mut s)
+            refresh(mut s)
+        }
+        .Go { across, down } => go(mut s, across, down)
+        .First => if !s.items.is_empty() {
+            s.at = s.items[0].id
+            s.by_keys = true
+            s.level = .None
+            s.reveal = .Some(0)
+            s.cursor = .Nowhere
+        }
+        .Bigger { by } => {
+            s.wish = .Some(wish_beside(s, by))
+            s.places = []
+            s.reveal = .Some(s.at)
+        }
+
+        .Open { id, grow } => open_save(mut s, id, grow)
+        .Visit { id } => if place_in(s, id) is .Some(at) { visit(s.items[at]) }
+        .OpenSelected => if s.at != 0 { open_save(mut s, s.at, false) }
+        .Step { by } => if s.open is .Some(item) {
+            if place_in(s, item.id) is .Some(at) {
+                let next = at.to_i64() + by
+                if next >= 0 && next < s.items.len().to_i64() {
+                    let id = s.items[next.to_u64()].id
+                    open_save(mut s, id, false)
+                    s.at = id
+                }
+            }
+        }
+        .Back { grow } => close_save(mut s, grow)
+        .Escape => step_back(mut s)
+
+        .MenuFor { id, x, y } => open_menu_at(mut s, id, x, y)
+        .OpenMenu { menu, at, fade } => {
+            s.menu = menu
+            s.menu_fades = fade
+            s.menu_at = if at is .Some(first) { .Some(first.to_u64()) } else { .None }
+            s.menu_for = 0
+            s.menu_spot = .None
+            s.deleting = false
+        }
+        .CloseMenu => {
+            s.menu = .None
+            s.deleting = false
+        }
+        .MenuAt { at } => s.menu_at = .Some(at)
+        .MenuGo { by } => {
+            let count = menu_rows(s).len().to_i64()
+            let from = if s.menu_at is .Some(at) { at.to_i64() } else if by > 0 { -1 } else { count }
+            s.menu_at = .Some(std.num.clamp(from + by, 0, count - 1).to_u64())
+            s.deleting = false
+        }
+        .MenuChoose => if s.menu_at is .Some(at) {
+            let rows = menu_rows(s)
+            if at < rows.len() { update(mut s, rows[at].chosen(), mut cmds) }
+        }
+        .Do { act } => do_act(mut s, act)
+        .SetKind { kind } => {
+            if subject(s) is .Some(item) && kind != item.kind() {
+                s.problem = said(try s.shelf.set_kind(item.id, kind), "The kind could not be saved.")
+                refresh(mut s)
+            }
+            s.menu = .None
+        }
+
+        .File { at } => s.file = at
+        .NextFile { by } => if s.open is .Some(item) {
+            let last = std.num.max(things(s.shelf, item).len(), 1).to_i64() - 1
+            s.file = std.num.clamp(s.file.to_i64() + by, 0, last).to_u64()
+        }
+        .Play => {
+            s.menu = .None
+            if s.film.is_on() { s.film.paused = !s.film.paused }
+        }
+        .Sound => {
+            s.menu = .None
+            if s.film.is_on() && s.film.has_sound { s.film.loud = !s.film.loud }
+        }
+        .KeyFrame { by } => if s.film.is_on() && s.open is .Some(item) {
+            let all = things(s.shelf, item)
+            if s.file < all.len() && key_frame(all[s.file].frames, s.film.at, by) is .Some(at) { s.film.go(at) }
+        }
+        .Seek { share, held } => if s.film.is_on() {
+            s.film.held = held
+            s.film.go(share.to_f64() * s.film.long)
+        }
+        .Clocked => clocked(mut s, mut cmds)
+        .Write { at } => if s.editing is .Nothing {
+            do_act(mut s, .Note)
+            s.pen.write(.Caret { at, extend: false })
+        }
+        .Pen { act } => match move act {
+            .Copy => s.outgoing = s.pen.selected()
+            .Cut => {
+                s.outgoing = s.pen.selected()
+                s.pen.write(.Put { text: "" })
+            }
+            .Paste => s.pen.write(.Put { text: mac.clipboard_text() })
+            other => s.pen.write(move other)
+        }
+        .Blink => s.pen.hidden = !s.pen.hidden
+        .TagsText { text } => s.tags = text
+        .Keep => keep(mut s)
+        .MoreWords => s.more_words = true
+        .CopyCode { code } => {
+            s.outgoing = code.clone()
+            s.copied = code
+            s.copied_at = s.ticks
+        }
+        .ReadAgain { id } => {
+            s.problem = said(try s.shelf.read_again(id), "It could not be read again.")
+            start_worker()
+            refresh(mut s)
+        }
+        .TryReader => {
+            // The worker says so again if nothing has changed.
+            let forgot = said(try library.forget_away(), "The library could not be changed.")
+            start_worker()
+            refresh(mut s)
+            if !forgot.is_empty() { s.problem = forgot }
+        }
+        .Again { id } => {
+            s.problem = said(try s.shelf.retry(id), "It could not be captured again.")
+            start_worker()
+            refresh(mut s)
+        }
+
+        .Paste => summon(mut s)
+        .Draft { text } => {
+            s.draft.problem = ""
+            if !s.draft.has_what() && link_in(s.draft.text, text) is .Some((link, note)) { s.draft = new_draft(s, link, note) } else { s.draft.text = text }
+        }
+        .Unchip => {
+            s.draft.text = s.draft.link.clone()
+            s.draft.link = ""
+            s.draft.before = ""
+        }
+        .Save { show } => save_bar(mut s, show)
+        .Dismiss => s.panel_visible = false
+    }
+}
+
+/// The open save, or the one chosen in the library, or the one whose menu was opened with the mouse.
+fn subject(s: App) -> Option<library.Item> {
+    if s.open is .Some(item) { return .Some(item.clone()) }
+    let id = if s.menu_for != 0 { s.menu_for } else { s.at }
+    if place_in(s, id) is .Some(at) { .Some(s.items[at].clone()) } else { .None }
+}
+
+/// Where a save stands among the ones on show.
+fn place_in(s: App, id: i64) -> Option<u64> {
+    for at in 0..s.items.len() { if s.items[at].id == id { return .Some(at) } }
+    .None
+}
+
+/// The save before this one in time, else the one after it, or 0.
+priv fn older(s: App, id: i64) -> i64 {
+    let .Some(at) = place_in(s, id) else { return 0 }
+    if at + 1 < s.items.len() { s.items[at + 1].id } else if at > 0 { s.items[at - 1].id } else { 0 }
+}
+
+priv fn open_save(mut s: App, id: i64, grow: bool) {
+    let .Some(at) = place_in(s, id) else { return }
+    s.open = .Some(s.items[at].clone())
+    s.when = s.whens[at].clone()
+    s.last = id
+    s.from = place_of(s, id)
+    let at_once = !grow || s.calm || s.from is .None
+    if at_once { s.opening += 1 }
+    fresh_page(mut s)
+    s.file = 0
+    // A film starts once its picture is in place. One that already plays on its card goes on from there.
+    s.film.from = if s.film.plays_on(id) { .Some(s.film.at) } else { .None }
+    s.film.over = true
+    s.film.waits = !at_once
+}
+
+/// Nothing is left of what was done on another save's page.
+priv fn fresh_page(mut s: App) {
+    s.more_words = false
+    s.menu = .None
+    s.deleting = false
+    s.editing = .Nothing
+    s.typing = false
+    s.copied = ""
+}
+
+priv fn close_save(mut s: App, grow: bool) needs { sql.Db, std.sys.Clock } {
+    if !(s.editing is .Nothing) {
+        keep_quietly(mut s)
+        refresh(mut s)
+    }
+    s.open = .None
+    s.from = place_of(s, s.last)
+    s.film.shrinks = grow && !s.calm && !(s.from is .None)
+    s.film.due = std.sys.Clock.now() + SHRINKS
+    if !s.film.shrinks { s.opening += 1 }
+    fresh_page(mut s)
+}
+
+fn place_of(s: App, id: i64) -> Option<ui.Rect> {
+    for place in s.places { if place.id == id { return .Some(place.rect) } }
+    .None
+}
+
+priv fn step_back(mut s: App) needs { sql.Db, std.sys.Clock } {
+    if !(s.menu is .None) {
+        s.menu = .None
+        s.deleting = false
+    } else if !(s.editing is .Nothing) {
+        s.editing = .Nothing
+        s.typing = false
+        s.cursor = .Nowhere
+    } else if s.open is .Some(_) {
+        close_save(mut s, false)
+    } else if !s.query.is_empty() {
+        s.query = ""
+        s.cursor = .Nowhere
+        s.reveal = .Some(0)
+        refresh(mut s)
+    } else if s.typing {
+        s.cursor = .Nowhere
+    } else {
+        s.at = 0
+    }
+}
+
+/// Opens the page of a save in the browser.
+priv fn visit(item: library.Item) needs { ui.desktop.Host } {
+    if item.source is .Link(url) { let _ = try ui.desktop.open_url(url) }
+}
+
+priv fn do_act(mut s: App, act: Act) needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.desktop.Host } {
+    if !(s.editing is .Nothing) {
+        keep_quietly(mut s)
+        refresh(mut s)
+    }
+    let .Some(item) = subject(s) else { return }
+    if !(act is .Delete) { s.menu = .None }
+    match act {
+        // These three happen on its own page.
+        .Note | .Kind | .Tags => {
+            if s.open is .None { open_save(mut s, item.id, false) }
+            match act {
+                .Note => {
+                    s.editing = .Note
+                    s.pen = Pen.at_end(item.note)
+                    s.cursor = .Note
+                }
+                .Tags => {
+                    s.editing = .Tags
+                    s.tags = std.text.join(item.all_tags(), ", ")
+                    s.cursor = .Tags
+                }
+                _ => {
+                    s.menu = .Kinds
+                    s.menu_fades = false
+                    s.menu_at = .Some(kind_row(item.kind()))
+                }
+            }
+        }
+        .Page => visit(item)
+        .Copy => if item.source is .Link(url) { s.outgoing = url.clone() }
+        .Files => if s.shelf.cover(item) is .Some(file) { let _ = try ui.desktop.reveal_file(file) }
+        .Capture => {
+            s.problem = said(try s.shelf.retry(item.id), "It could not be captured again.")
+            start_worker()
+            refresh(mut s)
+        }
+        .Read => {
+            s.problem = said(try s.shelf.read_again(item.id), "It could not be read again.")
+            start_worker()
+            refresh(mut s)
+        }
+        .Delete => {
+            if !s.deleting {
+                // It asks inside its own row, which is the last one.
+                s.menu = .Save
+                s.menu_fades = false
+                s.menu_at = .Some(menu_rows(s).len() - 1)
+                s.deleting = true
+                return
+            }
+            let next = older(s, item.id)
+            s.problem = said(try s.shelf.delete(item.id), "It could not be deleted.")
+            if s.open is .Some(_) { close_save(mut s, false) }
+            s.menu = .None
+            s.deleting = false
+            if s.at == item.id {
+                s.at = next
+                s.level = .None
+            }
+            refresh(mut s)
+        }
+    }
+}
+
+/// Nothing when it went well, and the sentence when it did not.
+fn said(done: Option<()>, problem: str) -> str { if done is .Some(_) { "" } else { problem.clone() } }
+
+/// Keeps the note or the tags that are being written, and says so if that fails.
+priv fn keep(mut s: App) needs { sql.Db, std.sys.Clock } {
+    keep_quietly(mut s)
+    s.cursor = .Nowhere
+    refresh(mut s)
+}
+
+priv fn keep_quietly(mut s: App) needs { sql.Db } {
+    if s.open is .Some(item) {
+        let id = item.id
+        match s.editing {
+            .Nothing => {}
+            .Note => if s.pen.text.trim() != item.note { s.problem = said(try s.shelf.set_note(id, s.pen.text), "The note could not be saved.") }
+            .Tags => {
+                // Written down as the user's only when they changed something.
+                let tags = tags_in(s.tags)
+                if tags != item.all_tags() { s.problem = said(try s.shelf.set_tags(id, tags), "The tags could not be saved.") }
+            }
+        }
+    }
+    s.editing = .Nothing
+    s.typing = false
+}
+
+/// `Large type, dark` as `large-type` and `dark`.
+fn tags_in(text: str) -> Vec<str> {
+    let tags: Vec<str> = []
+    for part in text.split(",") {
+        let tag = library.clean_tag(part)
+        if !tag.is_empty() && !tags.contains(tag) { tags.push(tag) }
+    }
+    tags
+}
+
+priv fn show_all(mut s: App) {
+    s.query = ""
+    s.only = library.Filter {}
+    s.reveal = .Some(0)
+}
+
+/// Opens the bar on whatever is on the clipboard: a link, ready for the note after it, or else an image.
+priv fn summon(mut s: App) needs { sql.Db, std.sys.Clock, mac.Cocoa, ui.desktop.Host } {
+    s.draft = Draft {}
+    let text = mac.clipboard_text().trim()
+    if is_link(text) { s.draft = new_draft(s, text, "") } else {
+        let found: Result<Option<Vec<u8>>, ui.desktop.Error> = try ui.desktop.clipboard_read_png()
+        if move found is .Ok(picture) { if move picture is .Some(png) { s.draft.picture = png } }
+    }
+    s.wants_panel = true
+}
+
+priv fn save_bar(mut s: App, show: bool) needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    // Return after a link that was typed asks for the note first, like a copied one does.
+    if !s.draft.has_what() && link_in("", "${s.draft.text} ") is .Some((link, note)) {
+        s.draft = new_draft(s, link, note)
+        return
+    }
+    s.draft.problem = save_draft(s.shelf, s.draft)
+    if !s.draft.problem.is_empty() { return }
+    s.panel_visible = false
+    if show {
+        s.library_visible = true
+        if s.open is .Some(_) { close_save(mut s, false) }
+    }
+    // The new save may not match what was searched for.
+    show_all(mut s)
+    start_worker()
+    refresh(mut s)
+}
+
+priv fn latest_revision() -> i64 needs { sql.Db } { library.revision() ?? -1 }
+
+/// Reads again what the windows show.
+fn refresh(mut s: App) needs { sql.Db, std.sys.Clock } {
+    s.revision = latest_revision()
+    s.total = library.size() ?? 0
+    s.away = library.reader_away() ?? ""
+    order_kinds(mut s, (s.shelf.facets(s.only) ?? library.Facets {}).kinds)
+    let found: Result<Vec<library.Item>, sql.Error> = try s.shelf.search(s.query, SHOWN, s.only)
+    match move found {
+        .Ok(items) => {
+            follow(mut s, items)
+            s.whens = [when_saved(item) for item in items]
+            s.fronts = [front_of(s.shelf, item) for item in items]
+            s.items = items
+            s.problem = ""
+        }
+        .Err(_) => s.problem = "The library could not be read."
+    }
+    if place_in(s, s.at) is .None { s.at = 0 }
+    if s.open is .Some(old) {
+        // It may no longer be among the items that the filter lets through.
+        let now: Option<library.Item> = try s.shelf.get(old.id)
+        if now is .Some(item) {
+            s.when = when_saved(item)
+            s.open = .Some(item.clone())
+        } else { s.open = .None }
+    }
+}
+
+priv fn when_saved(item: library.Item) -> When needs { std.sys.Clock } {
+    let then: Option<std.time.DateTime> = try std.time.local(std.time.Timestamp { ns: item.created_at * 1_000_000_000 })
+    let now: Option<std.time.DateTime> = try std.time.local(std.sys.Clock.wall())
+    if then is .Some(a) && now is .Some(b) { when(a, b) } else { When {} }
+}
+
+/// The filters keep their order while the user looks at them. A new kind goes to the end.
+priv fn order_kinds(mut s: App, found: Vec<library.Count>) {
+    let kinds: Vec<library.Count> = []
+    for old in s.kinds { for kind in found { if kind.value == old.value { kinds.push(kind.clone()) } } }
+    for kind in found {
+        let known = [old.value.clone() for old in kinds]
+        if !known.contains(kind.value) { kinds.push(kind.clone()) }
+    }
+    s.kinds = kinds
+}
+
+/// Since when each save is being captured, and which ones have just got their picture.
+priv fn follow(mut s: App, items: Vec<library.Item>) {
+    let busy: Vec<Busy> = []
+    for item in items {
+        if item.state is .Capturing {
+            let since = s.ticks
+            for old in s.busy { if old.id == item.id { since = old.since } }
+            busy.push(Busy { id: item.id, since })
+        }
+        if settled(item) && place_in(s, item.id) is .Some(at) {
+            if !settled(s.items[at]) && !s.arrived.contains(item.id) { s.arrived.push(item.id) }
+        }
+    }
+    s.busy = busy
+}
+
+/// Its files are not about to be replaced.
+fn settled(item: library.Item) -> bool { !(item.state is .Queued || item.state is .Capturing) }
+
+/// How long a save has been capturing, in seconds.
+fn waited(s: App, id: i64) -> u64 {
+    for busy in s.busy { if busy.id == id { return s.ticks - busy.since } }
+    0
+}

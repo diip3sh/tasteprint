@@ -1,0 +1,787 @@
+namespace magpie
+
+// The windows, as they are used: with keys, letters and the mouse, and without a screen.
+
+test "the shortcut opens the bar, and what is typed there is saved" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        // `Process.Test` starts nothing, so nothing is captured here.
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            use_bar(shelf)
+        }
+    }
+}
+
+priv fn use_bar(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+
+    press(mut r, .Library, ui.engine.EV_HOTKEY, SUMMON.to_i32())
+    turn(mut r, mut s)
+    assert s.panel_visible
+
+    // Whatever is on this Mac's clipboard, start from what is no link.
+    s.draft = Draft { text: "not a link" }
+    turn(mut r, mut s)
+    press(mut r, .Panel, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert s.panel_visible
+    assert s.draft.problem == "That is not a link"
+    assert s.items.is_empty()
+
+    // A link becomes a chip, and what is typed after it is the note.
+    let _ = r.send(mut s, .Panel, .Draft { text: "example.com/a " }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+    assert s.draft.problem.is_empty()
+    assert s.draft.link == "example.com/a" && s.draft.text.is_empty() && s.draft.before.is_empty()
+    turn(mut r, mut s)
+    write(mut r, .Panel, "calm hero")
+    turn(mut r, mut s)
+    assert s.draft.text == "calm hero"
+    press(mut r, .Panel, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert !s.panel_visible
+    assert s.items.len() == 1
+    assert s.items[0].note == "calm hero"
+    assert s.items[0].source == library.Source.Link("https://example.com/a")
+
+    // It opens ready for typing. Escape closes it and saves nothing.
+    press(mut r, .Library, ui.engine.EV_HOTKEY, SUMMON.to_i32())
+    turn(mut r, mut s)
+    assert s.panel_visible
+    s.draft = Draft {}
+    turn(mut r, mut s)
+    write(mut r, .Panel, "z")
+    turn(mut r, mut s)
+    assert s.draft.text == "z"
+    press(mut r, .Panel, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    assert !s.panel_visible
+    assert s.items.len() == 1
+
+    // So does the shortcut, pressed again.
+    press(mut r, .Library, ui.engine.EV_HOTKEY, SUMMON.to_i32())
+    turn(mut r, mut s)
+    assert s.panel_visible
+    press(mut r, .Library, ui.engine.EV_HOTKEY, SUMMON.to_i32())
+    turn(mut r, mut s)
+    assert !s.panel_visible
+}
+
+test "a link that is known gets the new note too, and a chip can become text again" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        // `Process.Test` starts nothing, so nothing is captured here.
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            let _ = shelf.add_link("https://example.com/a", "calm hero")?
+            know_link(shelf)
+        }
+    }
+}
+
+priv fn know_link(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+    s.draft = Draft {}
+    s.wants_panel = true
+    turn(mut r, mut s)
+    let _ = r.send(mut s, .Panel, .Draft { text: "https://example.com/a" }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+    assert s.draft.before == "Today"
+    turn(mut r, mut s)
+    // Backspace before the note takes the chip apart, to change the link.
+    press(mut r, .Panel, ui.engine.EV_KEY, BACKSPACE)
+    turn(mut r, mut s)
+    assert s.draft.link.is_empty() && s.draft.before.is_empty()
+    assert s.draft.text == "https://example.com/a"
+    // Return on a link asks for the note first.
+    press(mut r, .Panel, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert s.panel_visible && s.draft.before == "Today"
+    write(mut r, .Panel, "the footer")
+    turn(mut r, mut s)
+    // With Command it also shows the library.
+    s.library_visible = false
+    turn(mut r, mut s)
+    press(mut r, .Panel, ui.engine.EV_KEY, ENTER, 1)
+    turn(mut r, mut s)
+    assert !s.panel_visible && s.library_visible
+    // Or `ui` never sleeps.
+    assert !r.is_open(.Panel) && r.open_count() == 1
+    assert s.items.len() == 1
+    assert s.items[0].note == "calm hero\nthe footer"
+
+    // The picture in the bar belongs to one draft only.
+    s.draft = Draft { picture: [1] }
+    s.wants_panel = true
+    turn(mut r, mut s)
+    assert !(s.draft_picture is .None)
+    s.draft = Draft {}
+    turn(mut r, mut s)
+    assert s.draft_picture is .None
+}
+
+test "a link pasted into the search box is saved, and nothing is left hidden" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        // `Process.Test` starts nothing, so nothing is captured here.
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            let _ = shelf.add_link("https://example.com/first", "hero")?
+            paste_into_search(shelf)
+        }
+    }
+}
+
+priv fn paste_into_search(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+
+    // Typing filters, and says so. A link typed by hand is still a search.
+    tell(mut r, mut s, .Search { text: "nothing like it" })
+    assert s.items.is_empty() && s.total == 1
+    tell(mut r, mut s, .Search { text: "https://" })
+    tell(mut r, mut s, .Search { text: "https://example.org" })
+    assert !s.panel_visible
+    assert s.query == "https://example.org"
+
+    // A pasted one opens the bar, ready for the note, and the search goes.
+    tell(mut r, mut s, .Search { text: "" })
+    tell(mut r, mut s, .Search { text: "https://example.com/second" })
+    assert s.panel_visible
+    assert s.draft.link == "https://example.com/second"
+    assert s.query.is_empty()
+    assert s.items.len() == 1
+    write(mut r, .Panel, "z")
+    turn(mut r, mut s)
+    assert s.draft.text == "z"
+
+    // Saving with a filter on shows the new one beside the old one.
+    s.query = "hero"
+    s.only = library.Filter { kind: "tool" }
+    refresh(mut s)
+    press(mut r, .Panel, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert !s.panel_visible
+    assert s.query.is_empty() && s.only.is_empty()
+    assert [item.note.clone() for item in s.items] == ["z", "hero"]
+}
+
+/// Three saves that were read: a website, a tool and another website.
+priv fn save_read(l: library.Library) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError, library.Error } {
+    let readings: Vec<(str, str, library.Reading)> = [
+        ("a.com", "nav", library.Reading { heading: "Bank home page", kind: "website", tags: ["dark", "calm"] })
+        ("b.com", "icons", library.Reading { heading: "Icon library", kind: "tool", tags: ["dark", "line-icons"] })
+        ("c.com", "", library.Reading { heading: "Shop for lamps", kind: "website", tags: ["light"] })
+    ]
+    for (link, note, reading) in readings {
+        let _ = l.add_link(link, note)?
+        let _ = l.run_next({ _ => .Ok(library.Evidence {}) })?
+        let _ = l.read_next({ _ => .Read(reading.clone()) })?
+    }
+}
+
+priv fn titles(s: App) -> Vec<str> { [item.title() for item in s.items] }
+
+test "a number shows one kind, and 0 shows everything" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        // `Process.Test` starts nothing, so nothing is captured here.
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_read(shelf)?
+            filter(shelf)
+        }
+    }
+}
+
+priv fn filter(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+    assert titles(s) == ["Shop for lamps", "Icon library", "Bank home page"]
+    assert s.filters == ["website", "tool"]
+    write(mut r, .Library, "1")
+    turn(mut r, mut s)
+    assert titles(s) == ["Shop for lamps", "Bank home page"]
+    // Every kind stays on offer.
+    assert s.filters == ["website", "tool"]
+    write(mut r, .Library, "2")
+    turn(mut r, mut s)
+    assert titles(s) == ["Icon library"]
+    write(mut r, .Library, "0")
+    turn(mut r, mut s)
+    assert s.items.len() == 3
+
+    // What is written in the search field is no key.
+    write(mut r, .Library, "/")
+    turn(mut r, mut s)
+    assert s.typing
+    write(mut r, .Library, "1")
+    turn(mut r, mut s)
+    assert s.query == "1" && s.only.is_empty()
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    assert s.query.is_empty() && !s.typing && s.items.len() == 3
+}
+
+test "arrows choose a save, Return opens it, and Escape goes back" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        // `Process.Test` starts nothing, so nothing is captured here.
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_read(shelf)?
+            walk(shelf)
+        }
+    }
+}
+
+priv fn walk(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+    let ids = [item.id for item in s.items]
+    // Three saves are in two columns, the newest and the oldest on the left.
+    press(mut r, .Library, ui.engine.EV_KEY, RIGHT)
+    turn(mut r, mut s)
+    assert s.at == ids[0]
+    press(mut r, .Library, ui.engine.EV_KEY, DOWN)
+    turn(mut r, mut s)
+    assert s.at == ids[2]
+    press(mut r, .Library, ui.engine.EV_KEY, RIGHT)
+    turn(mut r, mut s)
+    assert s.at == ids[1]
+    // Back at the height it came from, and not at the top.
+    press(mut r, .Library, ui.engine.EV_KEY, LEFT)
+    turn(mut r, mut s)
+    assert s.at == ids[2]
+    press(mut r, .Library, ui.engine.EV_KEY, RIGHT)
+    turn(mut r, mut s)
+    press(mut r, .Library, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert opened(s) == ids[1]
+    write(mut r, .Library, "j")
+    turn(mut r, mut s)
+    assert opened(s) == ids[2]
+    // There is none after the last.
+    write(mut r, .Library, "j")
+    turn(mut r, mut s)
+    assert opened(s) == ids[2]
+    write(mut r, .Library, "k")
+    write(mut r, .Library, "k")
+    turn(mut r, mut s)
+    assert opened(s) == ids[0]
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    assert opened(s) == 0 && s.at == ids[0]
+
+    // Deleting asks once, in the menu, and Escape is no.
+    press(mut r, .Library, ui.engine.EV_KEY, BACKSPACE, 1)
+    turn(mut r, mut s)
+    assert s.deleting && s.menu is .Save && s.items.len() == 3
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    assert !s.deleting && s.menu is .None
+    press(mut r, .Library, ui.engine.EV_KEY, BACKSPACE, 1)
+    turn(mut r, mut s)
+    press(mut r, .Library, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert titles(s) == ["Icon library", "Bank home page"]
+    // The next one is chosen, to go on from there.
+    assert s.at == ids[1]
+}
+
+test "a kind and tags are corrected on the page, and stay after another reading" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        // `Process.Test` starts nothing, so nothing is captured here.
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_read(shelf)?
+            correct(shelf)
+        }
+    }
+}
+
+priv fn correct(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+    let id = s.items[1].id
+    tell(mut r, mut s, .Open { id, grow: false })
+    // C opens the kinds with the one it has, and the letters of the menu do nothing else.
+    write(mut r, .Library, "c")
+    turn(mut r, mut s)
+    assert s.menu is .Kinds && s.menu_at == .Some(kind_row("tool"))
+    press(mut r, .Library, ui.engine.EV_KEY, UP)
+    turn(mut r, mut s)
+    press(mut r, .Library, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    let chosen = library.kinds()[kind_row("tool") - 1].clone()
+    assert s.menu is .None && s.items[1].kind() == chosen
+
+    // T writes the tags. Leaving them as they are changes nothing.
+    write(mut r, .Library, "t")
+    turn(mut r, mut s)
+    assert s.editing is .Tags && s.tags == "dark, line-icons"
+    press(mut r, .Library, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert s.editing is .Nothing && s.items[1].own_tags is .None
+    write(mut r, .Library, "t")
+    turn(mut r, mut s)
+    tell(mut r, mut s, .TagsText { text: "Pixel art, dark" })
+    press(mut r, .Library, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert s.items[1].all_tags() == ["pixel-art", "dark"]
+
+    let _: Option<()> = try shelf.read_again(id)
+    let _: Option<library.Turn> = try shelf.read_next({ _ => .Read(library.Reading { heading: "Icons", kind: "website", tags: ["light"] }) })
+    refresh(mut s)
+    assert s.items[1].title() == "Icons"
+    assert s.items[1].kind() == chosen && s.items[1].all_tags() == ["pixel-art", "dark"]
+}
+
+test "the note is written where it stands" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        // `Process.Test` starts nothing, so nothing is captured here.
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_read(shelf)?
+            write_note(shelf)
+        }
+    }
+}
+
+priv fn write_note(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+    let id = s.items[2].id
+    tell(mut r, mut s, .Open { id, grow: false })
+    write(mut r, .Library, "e")
+    turn(mut r, mut s)
+    assert s.editing is .Note && s.typing && s.pen.text == "nav"
+    // macOS knows where, for accents and other ways of writing.
+    assert s.composes && !(s.caret_at is .None)
+    let before = s.caret_at
+    // These letters are keys everywhere else.
+    write(mut r, .Library, " etc")
+    turn(mut r, mut s)
+    assert s.pen.text == "nav etc"
+    assert s.caret_at != before
+    press(mut r, .Library, ui.engine.EV_KEY, ENTER, 2)
+    write(mut r, .Library, "x")
+    turn(mut r, mut s)
+    assert s.pen.text == "nav etc\nx"
+    press(mut r, .Library, ui.engine.EV_KEY, UP)
+    turn(mut r, mut s)
+    assert s.pen.caret < "nav etc".len()
+    // Escape puts back what was there.
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    assert s.editing is .Nothing && !s.composes && s.items[2].note == "nav" && opened(s) == id
+
+    // A click on a word begins right there, and a click beside it keeps what was written.
+    let .Some(place) = place_on_screen(mut r, note_field()) else { return assert false }
+    click(mut r, place.x + 1.0, place.y + 10.0)
+    turn(mut r, mut s)
+    assert s.editing is .Note && s.pen.caret == 0
+    write(mut r, .Library, "the ")
+    turn(mut r, mut s)
+    tell(mut r, mut s, .Do { act: .Tags })
+    turn(mut r, mut s)
+    assert !(place_on_screen(mut r, tags_field()) is .None)
+    assert s.items[2].note == "the nav"
+    assert s.editing is .Tags
+
+    // Closing the page keeps it too.
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    write(mut r, .Library, "e")
+    turn(mut r, mut s)
+    write(mut r, .Library, "!")
+    turn(mut r, mut s)
+    tell(mut r, mut s, .Back { grow: true })
+    assert s.items[2].note == "the nav!"
+}
+
+test "the menu opens on the save under the pointer" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        // `Process.Test` starts nothing, so nothing is captured here.
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_read(shelf)?
+            menu_with_mouse(shelf)
+        }
+    }
+}
+
+priv fn menu_with_mouse(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+    assert s.places.len() == 3
+    let (first, second) = (s.places[0], s.places[1])
+    // Control and a click.
+    let _ = r.with_window(.Library) { mut w => let _ = w.post_event(ui.engine.EV_DOWN, 8, (first.rect.x + 9.0).to_i32() * 16, (first.rect.y + 9.0).to_i32() * 16) }
+    let _ = r.with_window(.Library) { mut w => let _ = w.post_event(ui.engine.EV_UP, 8, (first.rect.x + 9.0).to_i32() * 16, (first.rect.y + 9.0).to_i32() * 16) }
+    turn(mut r, mut s)
+    assert s.menu is .Save && s.menu_for == first.id && opened(s) == 0
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    assert s.menu is .None
+
+    // The right button, which only `mac` hears of.
+    assert mac.hear_right_clicks(c"UiMetalView")
+    let _ = r.with_window(.Library) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, (second.rect.x + 30.0).to_i32() * 16, (second.rect.y + 30.0).to_i32() * 16) }
+    turn(mut r, mut s)
+    s.right_clicked = true
+    turn(mut r, mut s)
+    assert s.menu is .Save && s.menu_for == second.id
+    // Its rows follow the pointer, and a click chooses.
+    let .Some(row) = place_on_screen(mut r, library_id().child("float").child("menu").child("row").index(2)) else { return assert false }
+    let _ = r.with_window(.Library) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, (row.x + 30.0).to_i32() * 16, (row.y + 9.0).to_i32() * 16) }
+    turn(mut r, mut s)
+    assert s.menu_at == .Some(2)
+    click(mut r, row.x + 30.0, row.y + 9.0)
+    turn(mut r, mut s)
+    assert opened(s) == second.id && s.editing is .Tags && s.menu is .None
+
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    assert opened(s) == 0
+
+    // The words are on the card under the pointer. After an arrow key they are on the chosen one, until it moves.
+    point(mut r, second.rect.x + 40.0, second.rect.y + 40.0)
+    turn(mut r, mut s)
+    assert s.over == second.id && speaks(s) == second.id
+    s.at = 0
+    press(mut r, .Library, ui.engine.EV_KEY, RIGHT)
+    turn(mut r, mut s)
+    assert s.at == first.id && speaks(s) == first.id && s.by_keys
+    point(mut r, second.rect.x + 41.0, second.rect.y + 40.0)
+    turn(mut r, mut s)
+    assert speaks(s) == second.id
+    point(mut r, 5.0, 300.0)
+    turn(mut r, mut s)
+    assert speaks(s) == first.id
+    // The arrow on a picture is a button of its own, inside the one that opens the save.
+    assert !(place_on_screen(mut r, card_id(s, first.id).child("front").child("out").child("action")) is .None)
+
+    // A plain click opens.
+    click(mut r, first.rect.x + 9.0, first.rect.y + 9.0)
+    turn(mut r, mut s)
+    assert opened(s) == first.id
+}
+
+test "a film and a GIF play on the page, and on a card while the pointer rests there" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            let _ = shelf.add_link("https://example.com/moving", "")?
+            let _ = shelf.run_next({ job => try {
+                std.sys.Fs.write("${job.out}/media-0.mp4", std.sys.Fs.read("mac/samples/film.mp4")?)?
+                std.sys.Fs.write("${job.out}/media-1.gif", std.sys.Fs.read("mac/samples/flash.gif")?)?
+                // Stills that cannot be read are no reason not to play.
+                for name in ["media-0.jpg", "media-1.jpg"] { std.sys.Fs.write("${job.out}/$name", b"x")? }
+                .Ok(library.Evidence { media: [
+                    library.Media { file: "media-0.mp4", kind: "video", still: "media-0.jpg", width: 32, height: 32, seconds: 2.0, at: 0.5 }
+                    library.Media { file: "media-1.gif", kind: "image", still: "media-1.jpg", width: 8, height: 8 }
+                ] })
+            } catch { std.sys.IoError { path, .. } => .Err(path) } })?
+            play(shelf)
+        }
+    }
+}
+
+priv fn play(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone() }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+    assert !s.film.on
+    // It begins where its still was taken, without sound, and goes round.
+    tell(mut r, mut s, .Open { id: s.items[0].id, grow: false })
+    assert s.film.is_on() && !s.film.loud
+    assert wait_until(mut r, mut s, { s => s.film.shown })
+    assert s.film.has_sound && s.film.at > 0.3
+    let from = s.film.at
+    assert wait_until(mut r, mut s, { s => s.film.at > from + 0.3 })
+    assert wait_until(mut r, mut s, { s => s.film.at < from })
+
+    // Space holds it, and the time line takes it somewhere else.
+    press(mut r, .Library, ui.engine.EV_KEY, SPACE)
+    turn(mut r, mut s)
+    assert s.film.paused
+    tell(mut r, mut s, .Seek { share: 0.75, held: false })
+    assert wait_until(mut r, mut s, { s => !s.film.arriving() })
+    assert (s.film.at - 1.5).abs() < 0.1
+    mac.breathe(0.1)
+    turn(mut r, mut s)
+    assert (s.film.at - 1.5).abs() < 0.1
+
+    // The next file is a GIF. It has no time line to hold, and no sound.
+    tell(mut r, mut s, .NextFile { by: 1 })
+    assert wait_until(mut r, mut s, { s => s.film.shown })
+    assert s.film.gif && s.film.on && !s.film.is_on()
+
+    // Nothing plays in the library on its own, and no clock runs for it.
+    tell(mut r, mut s, .Back { grow: false })
+    turn(mut r, mut s)
+    assert s.film.player is .None && !s.film.moving()
+
+    // It plays on its card once the pointer rests there, and stops when it leaves.
+    let card = s.places[0].rect
+    point(mut r, card.x + 60.0, card.y + 60.0)
+    turn(mut r, mut s)
+    assert s.over == s.items[0].id && s.film.player is .None
+    assert wait_until(mut r, mut s, { s => s.film.plays_on(s.items[0].id) })
+    assert !s.film.loud && !s.film.is_on()
+    let began = s.film.at
+    assert wait_until(mut r, mut s, { s => s.film.at > began + 0.2 })
+    // Opened, it goes on from there.
+    let reached = s.film.at
+    click(mut r, card.x + 60.0, card.y + 60.0)
+    turn(mut r, mut s)
+    assert opened(s) == s.items[0].id && s.film.at >= reached && s.film.at < reached + 0.3 && s.film.shown
+    assert wait_until(mut r, mut s, { s => s.film.is_on() && !s.film.arriving() && s.film.at > reached })
+    tell(mut r, mut s, .Back { grow: false })
+    assert wait_until(mut r, mut s, { s => s.film.plays_on(s.items[0].id) })
+    point(mut r, 5.0, 5.0)
+    turn(mut r, mut s)
+    assert s.over == 0 && s.film.player is .None && !s.film.moving() && !s.film.shown
+
+    // Neither an open menu nor Reduce Motion lets it play.
+    point(mut r, card.x + 60.0, card.y + 60.0)
+    assert wait_until(mut r, mut s, { s => s.film.plays_on(s.items[0].id) })
+    tell(mut r, mut s, .MenuFor { id: s.items[0].id, x: 300.0, y: 300.0 })
+    assert s.film.player is .None && !s.film.moving()
+    tell(mut r, mut s, .Escape)
+    s.calm = true
+    for _ in 0..30 { one_turn(mut r, mut s); mac.breathe(0.01) }
+    assert s.film.player is .None && !s.film.moving()
+}
+
+@inline
+priv fn wait_until(mut r: ui.app.Runner<Win, Msg>, mut s: App, done: |App| -> bool) -> bool
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    for _ in 0..300 {
+        if done(s) { return true }
+        one_turn(mut r, mut s)
+        mac.breathe(0.01)
+    }
+    false
+}
+
+const SPACE: i32 = 32
+const ENTER: i32 = 13
+const ESCAPE: i32 = 27
+const BACKSPACE: i32 = 127
+const UP: i32 = 63232
+const DOWN: i32 = 63233
+const LEFT: i32 = 63234
+const RIGHT: i32 = 63235
+
+fn press(mut r: ui.app.Runner<Win, Msg>, window: Win, kind: u32, key: i32, mods: u32 = 0) needs { ui.WindowHost } {
+    let _ = r.with_window(window) { mut w => let _ = w.post_event(kind, mods, key, 0) }
+}
+
+fn write(mut r: ui.app.Runner<Win, Msg>, window: Win, text: str) needs { ui.WindowHost } {
+    for c in text.chars() { let _ = r.with_window(window) { mut w => let _ = w.post_event(ui.engine.EV_TEXT, 0, 0, c.to_i32()) } }
+}
+
+fn point(mut r: ui.app.Runner<Win, Msg>, x: f32, y: f32) needs { ui.WindowHost } {
+    let _ = r.with_window(.Library) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, (x * 16.0).to_i32(), (y * 16.0).to_i32()) }
+}
+
+fn click(mut r: ui.app.Runner<Win, Msg>, x: f32, y: f32) needs { ui.WindowHost } {
+    for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        let _ = r.with_window(.Library) { mut w => let _ = w.post_event(kind, 0, (x * 16.0).to_i32(), (y * 16.0).to_i32()) }
+    }
+}
+
+fn card_id(s: App, id: i64) -> ui.Id {
+    let col: u64 = 0
+    for c in cells_of(s) { if s.items[c.item].id == id { col = c.col } }
+    grid_id().child("columns").child("column").index(col).index(id.to_u64())
+}
+
+fn place_on_screen(mut r: ui.app.Runner<Win, Msg>, id: ui.Id) -> Option<ui.Rect> {
+    let .Some(ix) = r.find_slot(.Library) else { return .None }
+    let slot = r.take_slot(ix)
+    let found: Option<ui.Rect> = .None
+    if move slot is .Some(lw) {
+        found = lw.session.scene.rect_of(id)
+        r.restore_slot(ix, move lw)
+    }
+    found
+}
+
+/// The save whose page is open, or 0.
+fn opened(s: App) -> i64 { if s.open is .Some(item) { item.id } else { 0 } }
+
+fn open_test() -> ui.app.Runner<Win, Msg> {
+    let r = ui.app.Runner.open_headless<Win, Msg>()
+    r.set_quit_policy(.Explicit)
+    r.set_idle_wait_ms(0)
+    r
+}
+
+fn tell(mut r: ui.app.Runner<Win, Msg>, mut s: App, move msg: Msg)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let _ = r.send(mut s, .Library, move msg) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+    turn(mut r, mut s)
+}
+
+/// Enough turns for an event to arrive and its result to be drawn.
+fn turn(mut r: ui.app.Runner<Win, Msg>, mut s: App)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    for _ in 0..6 { one_turn(mut r, mut s) }
+}
+
+fn one_turn(mut r: ui.app.Runner<Win, Msg>, mut s: App)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    // The clock of a display, which there is none of here. Movements follow it.
+    let _ = r.with_window(.Library) { mut w => let _ = w.post_event(ui.engine.EV_TICK, 0, 0, 0) }
+    let _ = r.next(
+        mut s,
+        { s, mut sh => declare_windows(s, .None, mut sh) },
+        { w, s, mut v => if w is .Library { draw_library(s, mut v) } else { draw_bar(s, mut v) } },
+        // How this Mac is set up, and what is on its clipboard, are not part of a test.
+        { mut s, move msg, mut cmds => if !(msg is .Tick) { update(mut s, move msg, mut cmds) } },
+    )
+    after_turn(mut s, mut r)
+}
+
+test "no width of the window cuts off the bar or lets it overlap" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_read(shelf)?
+            narrow_bar(shelf)
+        }
+    }
+}
+
+priv fn narrow_bar(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+    // Every kind there is, and some of them chosen.
+    s.kinds = [library.Count { value: kind.clone(), items: 113 } for kind in library.kinds()]
+    let bar = library_id().child("top")
+    for wide in [720.0f32, 800.0, 960.0, 1120.0, 1500.0] {
+        let _ = r.with_window(.Library) { mut w => let _ = w.post_event(ui.engine.EV_RESIZE, 0, (wide * 16.0).to_i32(), 480 * 16) }
+        for kind in ["", "component", "graphic", "article"] {
+            s.only.kind = kind.clone()
+            // Only a message has it drawn again.
+            tell(mut r, mut s, .CloseMenu)
+            let .Some(find) = place_on_screen(mut r, bar.child("find")) else { return assert false }
+            let .Some(add) = place_on_screen(mut r, bar.child("add")) else { return assert false }
+            let right: f32 = BESIDE_LIGHTS
+            for key in ["all", "website", "gallery", "app", "component", "motion", "more"] {
+                if place_on_screen(mut r, bar.child("filters").child(key)) is .Some(p) {
+                    assert p.x >= right
+                    right = p.x + p.w + BETWEEN_PILLS
+                }
+            }
+            assert s.filters.len() >= 1 && !(s.more_at is .None)
+            assert find.x >= right && find.w >= SEARCH_LEAST
+            assert add.x >= find.x + find.w && add.x + add.w <= wide - WINDOW_EDGE + 0.5
+        }
+    }
+    // More shows the kind that was chosen in it, and still opens.
+    let .Some(more) = place_on_screen(mut r, bar.child("filters").child("more")) else { return assert false }
+    assert s.only.kind == "article" && !s.filters.contains("article")
+    click(mut r, more.x + 20.0, more.y + 14.0)
+    turn(mut r, mut s)
+    assert s.menu is .Filters
+}

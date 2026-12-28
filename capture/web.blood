@@ -1,0 +1,244 @@
+namespace capture
+
+/// Any Objective-C object. Everything here lives until its page's process ends, so nothing is released by hand.
+@derive(Copy) @repr(transparent) priv struct Obj { priv raw: u64 }
+
+/// A `CMTime`: `value / scale` seconds.
+@repr(C) @derive(Copy) priv struct Moment { value: i64, scale: i32, flags: u32, epoch: i64 }
+
+/// The parts of AppKit, WebKit, Foundation and AVFoundation that a capture needs.
+priv extern service Web {
+    @objc("new") fn make(cls: objc.ObjcClass) -> Obj
+    @objc("new") fn make_from(cls: Obj) -> Obj
+    @objc("alloc") fn alloc(cls: objc.ObjcClass) -> Obj
+    @objc_class("NSObject") fn object_class() -> objc.ObjcClass
+
+    @objc_class("NSString") fn string_class() -> objc.ObjcClass
+    @objc("stringWithUTF8String:") fn string(cls: objc.ObjcClass, text: std.ffi.CStr) -> Option<Obj>
+    @objc("UTF8String") fn utf8(s: Obj) -> Option<str>
+
+    @objc_class("NSNumber") fn number_class() -> objc.ObjcClass
+    @objc("numberWithInteger:") fn number(cls: objc.ObjcClass, value: i64) -> Obj
+    @objc("integerValue") fn integer(number: Obj) -> i64
+
+    @objc_class("NSThread") fn thread_class() -> objc.ObjcClass
+    @objc("mainThread") fn main_thread(cls: objc.ObjcClass) -> Obj
+    @objc("threadDictionary") fn thread_dictionary(thread: Obj) -> Obj
+    @objc_class("NSDictionary") fn dictionary_class() -> objc.ObjcClass
+    @objc("objectForKey:") fn get(dictionary: Obj, key: Obj) -> Option<Obj>
+    @objc("setObject:forKey:") fn set(dictionary: Obj, value: Obj, key: Obj)
+    @objc("removeObjectForKey:") fn remove(dictionary: Obj, key: Obj)
+
+    @objc_class("NSRunLoop") fn loop_class() -> objc.ObjcClass
+    @objc("currentRunLoop") fn run_loop(cls: objc.ObjcClass) -> Obj
+    @objc("runMode:beforeDate:") fn run(run_loop: Obj, mode: Obj, until: Obj) -> bool
+    @objc_class("NSDate") fn date_class() -> objc.ObjcClass
+    @objc("dateWithTimeIntervalSinceNow:") fn from_now(cls: objc.ObjcClass, seconds: f64) -> Obj
+
+    @objc_class("NSApplication") fn app_class() -> objc.ObjcClass
+    @objc("sharedApplication") fn shared_app(cls: objc.ObjcClass) -> Obj
+    @objc("setActivationPolicy:") fn set_activation(app: Obj, policy: i64) -> bool
+
+    @objc_class("NSURL") fn url_class() -> objc.ObjcClass
+    @objc("URLWithString:") fn url(cls: objc.ObjcClass, text: Obj) -> Option<Obj>
+    @objc_class("NSURLRequest") fn request_class() -> objc.ObjcClass
+    @objc("requestWithURL:") fn request(cls: objc.ObjcClass, url: Obj) -> Obj
+
+    @objc_class("WKWebViewConfiguration") fn configuration_class() -> objc.ObjcClass
+    @objc_class("WKWebsiteDataStore") fn store_class() -> objc.ObjcClass
+    @objc("nonPersistentDataStore") fn private_store(cls: objc.ObjcClass) -> Obj
+    @objc("setWebsiteDataStore:") fn set_store(configuration: Obj, store: Obj)
+    @objc("setApplicationNameForUserAgent:") fn set_agent(configuration: Obj, name: Obj)
+    @objc("setMediaTypesRequiringUserActionForPlayback:") fn set_click_to_play(configuration: Obj, kinds: u64)
+    @objc("userContentController") fn page_scripts(configuration: Obj) -> Obj
+    @objc_class("WKUserScript") fn user_script_class() -> objc.ObjcClass
+    @objc("initWithSource:injectionTime:forMainFrameOnly:")
+    fn init_user_script(script: Obj, source: Obj, time: i64, main_frame_only: bool) -> Obj
+    @objc("addUserScript:") fn add_user_script(scripts: Obj, script: Obj)
+
+    @objc_class("WKWebView") fn view_class() -> objc.ObjcClass
+    @objc("initWithFrame:configuration:") fn init_view(view: Obj, move frame: objc.CgRect, configuration: Obj) -> Obj
+    @objc("setNavigationDelegate:") fn set_delegate(view: Obj, delegate: Obj)
+    @objc("loadRequest:") fn load(view: Obj, request: Obj) -> Option<Obj>
+    @objc("loadHTMLString:baseURL:") fn load_html(view: Obj, html: Obj, base: Option<Obj>) -> Option<Obj>
+    @objc_class("WKContentWorld") fn world_class() -> objc.ObjcClass
+    @objc("defaultClientWorld") fn private_world(cls: objc.ObjcClass) -> Obj
+    @objc("evaluateJavaScript:inFrame:inContentWorld:completionHandler:")
+    fn evaluate(view: Obj, source: Obj, frame: Option<Obj>, world: Obj, done: objc.ObjcBlock<fn(Option<Obj>, Option<Obj>) -> ()>)
+    @objc("takeSnapshotWithConfiguration:completionHandler:")
+    fn snapshot(view: Obj, configuration: Option<Obj>, done: objc.ObjcBlock<fn(Option<Obj>, Option<Obj>) -> ()>)
+    /// The callback of both: a result or an `NSError`.
+    @objc_block("repeatable")
+    fn on_result(f: (Option<Obj>, Option<Obj>) -> ()) -> objc.ObjcBlock<fn(Option<Obj>, Option<Obj>) -> ()>
+
+    @objc_class("NSWindow") fn window_class() -> objc.ObjcClass
+    @objc("initWithContentRect:styleMask:backing:defer:")
+    fn init_window(window: Obj, move frame: objc.CgRect, style: u64, backing: u64, later: bool) -> Obj
+    @objc("setContentView:") fn set_content(window: Obj, view: Obj)
+    @objc("setContentSize:") fn set_size(window: Obj, move size: objc.CgSize)
+    @objc("respondsToSelector:") fn responds(object: Obj, name: objc.ObjcSel) -> bool
+    @objc("_setWindowOcclusionDetectionEnabled:") fn notice_covered(view: Obj, yes: bool)
+    @objc("orderBack:") fn order_back(window: Obj, sender: Option<Obj>)
+
+    @objc("TIFFRepresentation") fn tiff(picture: Obj) -> Option<Obj>
+    @objc_class("NSBitmapImageRep") fn bitmap_class() -> objc.ObjcClass
+    @objc("imageRepWithData:") fn bitmap(cls: objc.ObjcClass, data: Obj) -> Option<Obj>
+    @objc("representationUsingType:properties:") fn encode(bitmap: Obj, format: u64, properties: Obj) -> Option<Obj>
+    @objc("writeToFile:atomically:") fn write(data: Obj, path: Obj, atomically: bool) -> bool
+    @objc_class("NSData") fn data_class() -> objc.ObjcClass
+    @objc("dataWithContentsOfFile:") fn read(cls: objc.ObjcClass, path: Obj) -> Option<Obj>
+
+    @objc_class("NSURLSessionConfiguration") fn session_configuration_class() -> objc.ObjcClass
+    @objc("ephemeralSessionConfiguration") fn private_session(cls: objc.ObjcClass) -> Obj
+    @objc_class("NSOperationQueue") fn queue_class() -> objc.ObjcClass
+    @objc("mainQueue") fn main_queue(cls: objc.ObjcClass) -> Obj
+    @objc_class("NSURLSession") fn session_class() -> objc.ObjcClass
+    @objc("sessionWithConfiguration:delegate:delegateQueue:")
+    fn session(cls: objc.ObjcClass, configuration: Obj, delegate: Option<Obj>, queue: Obj) -> Obj
+    @objc_class("NSMutableURLRequest") fn open_request_class() -> objc.ObjcClass
+    @objc("requestWithURL:") fn request_from(cls: objc.ObjcClass, url: Obj) -> Obj
+    @objc("setValue:forHTTPHeaderField:") fn set_header(request: Obj, value: Obj, name: Obj)
+    @objc("dataTaskWithRequest:completionHandler:")
+    fn download(session: Obj, request: Obj, done: objc.ObjcBlock<fn(Option<Obj>, Option<Obj>, Option<Obj>) -> ()>) -> Obj
+    /// The callback of a download: its bytes, the response and an `NSError`.
+    @objc_block("repeatable")
+    fn on_download(f: (Option<Obj>, Option<Obj>, Option<Obj>) -> ()) -> objc.ObjcBlock<fn(Option<Obj>, Option<Obj>, Option<Obj>) -> ()>
+    @objc("resume") fn start(task: Obj)
+    @objc("cancel") fn cancel(task: Obj)
+    @objc("countOfBytesReceived") fn received(task: Obj) -> i64
+    @objc("countOfBytesExpectedToReceive") fn expected(task: Obj) -> i64
+
+    @objc("fileURLWithPath:") fn file_url(cls: objc.ObjcClass, path: Obj) -> Obj
+    @objc_class("AVURLAsset") fn asset_class() -> objc.ObjcClass
+    @objc("URLAssetWithURL:options:") fn asset(cls: objc.ObjcClass, url: Obj, options: Option<Obj>) -> Option<Obj>
+    @objc("duration") fn duration(asset: Obj) -> Moment
+    @objc_class("AVAssetImageGenerator") fn generator_class() -> objc.ObjcClass
+    @objc("assetImageGeneratorWithAsset:") fn generator(cls: objc.ObjcClass, asset: Obj) -> Option<Obj>
+    @objc("setAppliesPreferredTrackTransform:") fn set_upright(generator: Obj, yes: bool)
+    @objc("setRequestedTimeToleranceBefore:") fn set_early(generator: Obj, move most: Moment)
+    @objc("setRequestedTimeToleranceAfter:") fn set_late(generator: Obj, move most: Moment)
+    @objc("copyCGImageAtTime:actualTime:error:")
+    fn frame(generator: Obj, move at: Moment, actual: Option<Obj>, error: Option<Obj>) -> Option<Obj>
+    @objc("initWithCGImage:") fn init_bitmap(bitmap: Obj, frame: Obj) -> Option<Obj>
+
+    @objc("isForMainFrame") fn is_for_main_frame(answer: Obj) -> bool
+    @objc("canShowMIMEType") fn can_show(answer: Obj) -> bool
+    @objc("response") fn response(answer: Obj) -> Obj
+    @objc_class("NSHTTPURLResponse") fn http_class() -> objc.ObjcClass
+    @objc("isKindOfClass:") fn is_a(object: Obj, cls: objc.ObjcClass) -> bool
+    @objc("statusCode") fn status(response: Obj) -> i64
+    @objc("code") fn code(error: Obj) -> i64
+    @objc("localizedDescription") fn describe(error: Obj) -> Obj
+
+    @objc_class("NSMethodSignature") fn signature_class() -> objc.ObjcClass
+    @objc("signatureWithObjCTypes:") fn signature(cls: objc.ObjcClass, types: std.ffi.CStr) -> Obj
+    @objc_class("NSInvocation") fn invocation_class() -> objc.ObjcClass
+    @objc("invocationWithMethodSignature:") fn invocation(cls: objc.ObjcClass, signature: Obj) -> Obj
+    @objc("setArgument:atIndex:") fn set_argument(invocation: Obj, @ptr value: [i64], index: i64)
+    @objc("invokeWithTarget:") fn invoke(invocation: Obj, target: Obj)
+}
+
+priv fn ns(text: str) -> Obj needs { Web } {
+    provide { std.mem.Arena } {
+        let made = Web.string(Web.string_class(), std.ffi.CStr.from_str(text) ?? c"")
+        made ?? Web.make(Web.string_class())
+    }
+}
+
+priv fn text_of(string: Obj) -> str needs { Web } { (Web.utf8(string) ?? "").clone() }
+
+/// Lets WebKit work until `done` holds, `ms` have passed or the whole capture is out of time.
+priv fn wait_for(ms: u64, done: || -> bool) needs { Web, std.sys.Clock } {
+    let ends = std.sys.Clock.now() + std.num.min(ms, left_ms()) * 1_000_000
+    while !done() && std.sys.Clock.now() < ends {
+        let _ = Web.run(Web.run_loop(Web.loop_class()), ns("kCFRunLoopDefaultMode"), Web.from_now(Web.date_class(), 0.02))
+    }
+}
+
+/// WebKit answers through callbacks that can only keep copies, so they leave their answers here for `wait_for`.
+priv fn put(key: str, value: Obj) needs { Web } { Web.set(inbox(), value, ns(key)) }
+priv fn peek(key: str) -> Option<Obj> needs { Web } { Web.get(inbox(), ns(key)) }
+priv fn clear(key: str) needs { Web } { Web.remove(inbox(), ns(key)) }
+priv fn inbox() -> Obj needs { Web } { Web.thread_dictionary(Web.main_thread(Web.thread_class())) }
+
+/// A capture stores what it has by then. The process has `CHILD_NS`, which leaves room for the last step to end.
+const BUDGET_MS: u64 = 70_000
+
+priv fn start_clock() needs { Web, std.sys.Clock } {
+    put(STARTED, Web.number(Web.number_class(), (std.sys.Clock.now() / 1_000_000).to_i64()))
+}
+
+/// How much time is left. Work that only makes a capture better is skipped when this runs low.
+priv fn left_ms() -> u64 needs { Web, std.sys.Clock } {
+    let started = if peek(STARTED) is .Some(at) { Web.integer(at).to_u64() } else { 0 }
+    let spent = std.sys.Clock.now() / 1_000_000 - started
+    BUDGET_MS - std.num.min(spent, BUDGET_MS)
+}
+
+priv const STARTED: str = "magpie.started"
+priv const FINISHED: str = "magpie.finished"
+priv const STATUS: str = "magpie.status"
+priv const PROBLEM: str = "magpie.problem"
+priv const RESULT: str = "magpie.result"
+priv const ERROR: str = "magpie.error"
+
+priv extern service Callbacks {
+    @c_symbol("magpie_on_response")
+    fn on_response() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj, Obj) -> ()>
+    @c_symbol("magpie_on_finished")
+    fn on_finished() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Option<Obj>) -> ()>
+    @c_symbol("magpie_on_failed")
+    fn on_failed() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Option<Obj>, Obj) -> ()>
+}
+
+/// `webView:decidePolicyForNavigationResponse:decisionHandler:`
+@c_fn("magpie_on_response")
+pub fn on_response(this: Obj, cmd: objc.ObjcSel, view: Obj, answer: Obj, decide: Obj) {
+    provide { Web } {
+        let showable = Web.can_show(answer)
+        if Web.is_for_main_frame(answer) {
+            let response = Web.response(answer)
+            if Web.is_a(response, Web.http_class()) { put(STATUS, Web.number(Web.number_class(), Web.status(response))) }
+            if !showable { put(PROBLEM, ns("that link is a download, not a page")) }
+        }
+        // Blood cannot call a block it was given, so Foundation does.
+        let call = Web.invocation(Web.invocation_class(), Web.signature(Web.signature_class(), c"v@?q"))
+        Web.set_argument(call, [if showable { 1 } else { 0 }], 1)
+        Web.invoke(call, decide)
+    }
+}
+
+/// `webView:didFinishNavigation:`
+@c_fn("magpie_on_finished")
+pub fn on_finished(this: Obj, cmd: objc.ObjcSel, view: Obj, navigation: Option<Obj>) {
+    provide { Web } { put(FINISHED, ns("yes")) }
+}
+
+/// `webView:didFailProvisionalNavigation:withError:`
+@c_fn("magpie_on_failed")
+pub fn on_failed(this: Obj, cmd: objc.ObjcSel, view: Obj, navigation: Option<Obj>, error: Obj) {
+    provide { Web } {
+        // -999 is WebKit replacing one navigation with the next, as in a redirect by script.
+        if Web.code(error) != -999 && peek(PROBLEM) is .None { put(PROBLEM, Web.describe(error)) }
+    }
+}
+
+/// The Objective-C runtime. A class is an object too.
+priv extern service Classes {
+    fn allocate(parent: objc.ObjcClass, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn register(cls: Obj) = "objc_registerClassPair"
+    fn selector(name: std.ffi.CStr) -> objc.ObjcSel = "sel_registerName"
+    fn add_response(cls: Obj, name: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_finished(cls: Obj, name: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Option<Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_failed(cls: Obj, name: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Option<Obj>, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+}
+
+/// An object that leaves the answers of a navigation in the inbox. `None` if this process already made one.
+priv fn navigation_delegate() -> Option<Obj> needs { Web, Callbacks, Classes } {
+    let .Some(cls) = Classes.allocate(Web.object_class(), c"MagpieNavigation", 0) else { return .None }
+    let _ = Classes.add_response(cls, Classes.selector(c"webView:decidePolicyForNavigationResponse:decisionHandler:"), Callbacks.on_response(), c"v@:@@@?")
+    let _ = Classes.add_finished(cls, Classes.selector(c"webView:didFinishNavigation:"), Callbacks.on_finished(), c"v@:@@")
+    let _ = Classes.add_failed(cls, Classes.selector(c"webView:didFailProvisionalNavigation:withError:"), Callbacks.on_failed(), c"v@:@@@")
+    Classes.register(cls)
+    .Some(Web.make_from(cls))
+}

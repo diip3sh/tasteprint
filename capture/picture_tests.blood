@@ -1,0 +1,108 @@
+namespace capture
+
+/// A picture in one grey, with boxes in another.
+priv fn plate(w: u32, h: u32, ground: u8, boxes: Vec<Area>, ink: u8) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w {
+            let shade = ground
+            for box in boxes { if x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h { shade = ink } }
+            for _ in 0..3 { pixels.push(shade) }
+            pixels.push(255)
+        }
+    }
+    image.Image { w, h, pixels }
+}
+
+/// Sharp shapes, as in type or icons.
+priv fn sharp() -> image.Image {
+    plate(256, 256, 20, [Area { x: (n % 8 * 32 + 6).to_u32(), y: (n / 8 * 32 + 6).to_u32(), w: 20, h: 20 } for n in 0u64..64], 230)
+}
+
+test "an empty picture has no detail and a busy one has" {
+    assert detail(plate(300, 200, 250, [], 0))? < BLANK
+    assert detail(sharp())? > 5.0
+}
+
+test "a blur between two scenes counts for less than something sharp" {
+    // Neighbours differ a little everywhere and nowhere much.
+    let blur = plate(256, 256, 40, [Area { x: (n * 4).to_u32(), y: 0, w: 2, h: 256 } for n in 0u64..64], 70)
+    assert detail(blur)? > 5.0
+    assert clarity(blur)? < clarity(sharp())? * BLURRED
+    let frames: Vec<Frame> = [Frame { picture: blur.clone(), at: 1.0 }, Frame { picture: sharp(), at: 2.0 }, Frame { picture: plate(256, 256, 0, [], 0), at: 3.0 }]
+    assert clearest(frames)? == 1
+    assert telling(frames, 1)?.is_empty()
+}
+
+test "the same picture in two sizes is one picture" {
+    let large = design(400, 400)
+    assert difference(large, image.resample(large, 200, 200, .Box)?)? < TWIN
+    assert difference(large, plate(400, 400, 250, [], 0))? > ALIKE
+}
+
+test "a small picture missing from a canvas is noticed" {
+    let all: Vec<Area> = [Area { x: 40, y: 40, w: 300, h: 200 }, Area { x: 900, y: 420, w: 50, h: 40 }]
+    let canvas = plate(1000, 500, 230, all, 40)
+    let early = plate(1000, 500, 230, [all[0]], 40)
+    assert difference(canvas, early)? < 2.0
+    assert worst(canvas, early)? > COMPLETE
+    assert worst(canvas, image.resample(canvas, 500, 250, .Box)?)? < COMPLETE
+}
+
+test "the parts of a canvas are found with tight edges, the largest first" {
+    let small = Area { x: 40, y: 50, w: 100, h: 80 }
+    let large = Area { x: 300, y: 60, w: 260, h: 300 }
+    assert islands(plate(640, 480, 200, [small, large], 30))? == [large, small]
+    assert islands(plate(640, 480, 200, [], 30))?.is_empty()
+}
+
+test "a part is cut out as it is" {
+    let part = cut(plate(20, 10, 0, [Area { x: 5, y: 2, w: 4, h: 3 }], 255), Area { x: 5, y: 2, w: 4, h: 3 })
+    assert part.w == 4
+    assert part.h == 3
+    assert part.pixels == plate(4, 3, 255, [], 0).pixels
+}
+
+test "pictures are scaled down to fit and never up" {
+    let tall = within(plate(100, 1000, 9, [], 0), 80, 400)?
+    assert tall.w == 40
+    assert tall.h == 400
+    assert within(plate(30, 20, 9, [], 0), 80, 400)?.w == 30
+}
+
+test "a light picture on nothing is shown on dark" {
+    let clear = image.Image { w: 2, h: 1, pixels: [255, 255, 255, 255, 0, 0, 0, 0] }
+    assert flat(clear)?.pixels[4] == 16
+    let dark = image.Image { w: 2, h: 1, pixels: [10, 10, 10, 255, 0, 0, 0, 0] }
+    assert flat(dark)?.pixels[4] == 255
+}
+
+test "a video is known by its first bytes, whatever its link says" {
+    assert video_ending(b"\x00\x00\x00\x20ftypisom....") == .Some("mp4")
+    assert video_ending(b"\x00\x00\x00\x20ftypqt  ....") == .Some("mov")
+    assert video_ending(b"\x1a\x45\xdf\xa3") == .Some("webm")
+    assert video_ending(b"<!doctype html><html>") is .None
+}
+
+test "a shelf writes what the evidence names, the leading picture first" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/out")?
+        let shelf = Shelf { out: "/out", from_: "https://example.com/" }
+        shelf.keep(sharp(), "The work", false)?
+        shelf.keep(sharp(), "", false)?
+        assert shelf.repeats()?
+        shelf.kept.truncate(1)
+        shelf.keep(plate(300, 200, 250, [], 0), "", true)?
+        shelf.keep(plate(3000, 200, 90, [], 0), "Wide", false)?
+        assert !shelf.repeats()?
+        shelf.promote(1)
+        let evidence = shelf.close(library.Evidence { form: "post", title: "A" })?
+        assert evidence.shots == 3
+        assert [m.caption.clone() for m in evidence.media] == ["The work", "Wide", ""]
+        assert evidence.media[1].width == PICTURE_WIDTH
+        for media in evidence.media { assert !std.sys.Fs.read("/out/${media.file}")?.is_empty() }
+        assert image.decode(std.sys.Fs.read("/out/shot-1.jpg")?, image.Caps {})?.w == SHOT_WIDTH
+        // The card that Magpie drew does not lend its white to the palette.
+        assert ![swatch.hex.clone() for swatch in evidence.palette].contains("#fafafa")
+    }
+}

@@ -1,0 +1,106 @@
+namespace capture
+
+/// Figma draws the file itself, so this is how long it may take to get to the last picture in it.
+const CANVAS_MS: u64 = 32_000
+/// The canvas is as large as this many pixels of a page, whatever its shape.
+const CANVAS_AREA: f64 = 2_200_000.0
+/// Cut off above and below the canvas. Figma's own badge sits there.
+const CANVAS_EDGE: f64 = 56.0
+
+/// Stores a Figma file as the work in it: its cover, the parts of the canvas, and the canvas as a whole.
+/// It is drawn by Figma's embed, which has neither toolbars nor banners.
+priv fn store_canvas(view: View, sheet: Sheet, link: str, out: str) -> library.Evidence
+    needs { Page } fails { Problem, image.Error, std.sys.IoError } {
+    let address = "https://www.figma.com/api/oembed?url="
+    std.url.encode_component(mut address, link)
+    let .Some(about) = ask(address, out) else { fail .Because("Figma does not show that file to people without access") }
+    let shelf = Shelf { out: out.clone(), from_: link.clone() }
+    // Figma's small picture of the same canvas tells its shape, and what it looks like once everything is there.
+    let small = shelf.download(about.thumbnail_url ?? "")
+    // The author's own picture of the file, if they chose one.
+    let cover = shelf.download("https://www.figma.com/file/${sheet.key}/thumbnail")
+    let canvas = (try draw_canvas(view, sheet, small, CANVAS_MS, out)).ok()
+
+    let parts: Vec<image.Image> = []
+    if canvas is .Some(drawn) {
+        let areas = islands(drawn)?
+        // Small things keep to the picture of the whole, where they are in context.
+        for area in areas {
+            if parts.len() == 4 || areas.len() == 1 { break }
+            let part = cut(drawn, area)
+            if area.w >= 500 && area.h >= 300 && detail(part)? >= BLANK { parts.push(part) }
+        }
+        let whole = around(areas, drawn)
+        if detail(whole)? >= BLANK { parts.push(whole) }
+    }
+    let has_cover = false
+    if cover is .Some(picture) {
+        has_cover = parts.is_empty() || difference(picture, parts[parts.len() - 1])? >= ALIKE * 2.0
+        if has_cover { shelf.keep(large_cover(view, sheet, picture, out)?, about.title, false)? }
+    }
+    for part in parts { shelf.keep(part, "", false)? }
+    // A cover is made to stand for its file, so it comes first. A link to one frame is about that frame, so there the
+    // frame as a whole does, and the cover comes last.
+    if has_cover && !sheet.is_whole() && !parts.is_empty() { shelf.kept.reverse() }
+    if shelf.kept.is_empty() && small is .Some(picture) { shelf.keep(picture, about.title, false)? }
+    if shelf.kept.is_empty() { fail .Because("Figma could not draw that file") }
+    shelf.close(library.Evidence { form: "canvas", title: about.title.clone(), summary: "A Figma file" })?
+}
+
+/// Figma only gives out covers 800 pixels wide. Without a node it opens a file at its cover, which can then be drawn
+/// larger. Gives back `cover` if that shows something else, or time is short.
+priv fn large_cover(view: View, sheet: Sheet, cover: image.Image, out: str) -> image.Image
+    needs { Page } fails { image.Error } {
+    if sheet.node.is_empty() || left_ms() < 30_000 { return cover.clone() }
+    let first = Sheet { node: "", ..sheet.clone() }
+    let .Some(drawn) = (try draw_canvas(view, first, .Some(cover.clone()), left_ms() - 20_000, out)).ok() else { return cover.clone() }
+    let large = around(islands(drawn)?, drawn)
+    if large.w > cover.w && difference(large, cover)? < ALIKE * 2.0 { large } else { cover.clone() }
+}
+
+priv fn draw_canvas(view: View, sheet: Sheet, small: Option<image.Image>, most_ms: u64, out: str) -> image.Image
+    needs { Page } fails { Problem, image.Error, std.sys.IoError } {
+    let shape = if small is .Some(s) { std.f64.min(std.f64.max(s.w.to_f64() / s.h.to_f64(), 0.6), 4.0) } else { 1.6 }
+    let w = std.f64.floor((CANVAS_AREA * shape).sqrt())
+    let h = std.f64.floor(w / shape) + 2.0 * CANVAS_EDGE
+    let node = if sheet.node.is_empty() { "" } else { "&node-id=${sheet.node}" }
+    let embed = "https://embed.figma.com/${sheet.kind}/${sheet.key}?embed-host=magpie$node&theme=light&footer=false&viewport-controls=false&page-selector=false&hide-ui=1"
+    view.show("<!doctype html><style>*{margin:0;border:0}iframe{display:block;width:100vw;height:100vh}</style><iframe src=\"$embed\"></iframe>", w, h)
+
+    let ends = left_ms() - std.num.min(left_ms(), most_ms)
+    let last = canvas_of(view.photograph(out)?, h)
+    let still: u64 = 0
+    // Pictures in a file come in one by one. It is done when it has all of Figma's own small picture, or when nothing
+    // has changed for a while.
+    let patience: u64 = if small is .Some(_) { 8 } else { 4 }
+    while left_ms() > ends && still < patience {
+        wait_for(1_500, || false)
+        let next = canvas_of(view.photograph(out)?, h)
+        still = if detail(next)? >= BLANK && difference(last, next)? < 0.05 { still + 1 } else { 0 }
+        last = next
+        if small is .Some(s) && still > 0 && worst(around(islands(last)?, last), s)? < COMPLETE { break }
+    }
+    last
+}
+
+/// The picture without the strips above and below. `h` is the height of the view in points.
+priv fn canvas_of(picture: image.Image, h: f64) -> image.Image {
+    let edge = (picture.h.to_f64() * CANVAS_EDGE / h).to_u32()
+    cut(picture, Area { x: 0, y: edge, w: picture.w, h: picture.h - 2 * edge })
+}
+
+/// The part of a canvas that has something on it.
+priv fn around(areas: Vec<Area>, canvas: image.Image) -> image.Image {
+    if areas.is_empty() { return canvas.clone() }
+    let left = canvas.w
+    let top = canvas.h
+    let right: u32 = 0
+    let bottom: u32 = 0
+    for area in areas {
+        left = std.num.min(left, area.x)
+        top = std.num.min(top, area.y)
+        right = std.num.max(right, area.x + area.w)
+        bottom = std.num.max(bottom, area.y + area.h)
+    }
+    cut(canvas, Area { x: left, y: top, w: right - left, h: bottom - top })
+}

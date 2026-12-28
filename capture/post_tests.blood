@@ -1,0 +1,72 @@
+namespace capture
+
+/// What X answers for a post with a video and a quoted post, shortened.
+const ANSWER: str = r##"{
+  "__typename": "Tweet", "text": "Icons &amp; more <3 https://t.co/a https://t.co/b", "created_at": "2026-12-23T10:00:00.000Z",
+  "user": { "name": "Godwin", "screen_name": "uxgodwin", "profile_image_url_https": "https://pbs.twimg.com/profile_images/1/f_normal.jpg", "verified": false },
+  "entities": { "urls": [{ "url": "https://t.co/a", "expanded_url": "https://icons.example" }], "media": [{ "url": "https://t.co/b", "expanded_url": "x" }] },
+  "mediaDetails": [{
+    "type": "video", "media_url_https": "https://pbs.twimg.com/a.jpg",
+    "video_info": { "duration_millis": 60000, "variants": [
+      { "content_type": "application/x-mpegURL", "url": "https://video.twimg.com/a.m3u8" },
+      { "bitrate": 832000, "content_type": "video/mp4", "url": "https://video.twimg.com/small.mp4" },
+      { "bitrate": 10368000, "content_type": "video/mp4", "url": "https://video.twimg.com/huge.mp4" },
+      { "bitrate": 2176000, "content_type": "video/mp4", "url": "https://video.twimg.com/large.mp4" }
+    ] }
+  }],
+  "quoted_tweet": { "text": "Look", "user": { "name": "Ann", "screen_name": "ann" },
+    "mediaDetails": [{ "type": "photo", "media_url_https": "https://pbs.twimg.com/q.jpg", "ext_alt_text": "A lamp" }] }
+}"##
+
+test "a post from X becomes its words, its author and its files" {
+    let post = post_of(std.json.decode<Tweet>(ANSWER)?)
+    assert post.author == "Godwin"
+    assert post.handle == "@uxgodwin"
+    assert post.date == "2026-12-23"
+    assert post.avatar == "https://pbs.twimg.com/profile_images/1/f_x96.jpg"
+    // Links are written out, and the one to the post's own video is gone.
+    assert post.words == "Icons & more <3 https://icons.example\n\nQuoting Ann (@ann): Look"
+    assert post.assets.len() == 2
+    // The largest file is over the limit at this length. The rest are tried from large to small.
+    assert post.assets[0].links == ["https://video.twimg.com/large.mp4", "https://video.twimg.com/small.mp4"]
+    assert post.assets[0].is_video
+    assert post.assets[0].seconds == 60.0
+    assert post.assets[0].stills[0] == "https://pbs.twimg.com/a.jpg?name=orig"
+    assert post.assets[1].caption == "A lamp"
+}
+
+test "a post without media shows the preview of the link in it" {
+    let raw = r##"{ "__typename": "Tweet", "text": "Read this", "user": { "name": "A", "screen_name": "a" }, "card": { "binding_values": {
+        "title": { "string_value": "On type" }, "photo_image_full_size_original": { "image_value": { "url": "https://pbs.twimg.com/card.jpg" } } } } }"##
+    let post = post_of(std.json.decode<Tweet>(raw)?)
+    assert post.words == "Read this\n\nOn type"
+    assert post.assets == [Asset { links: ["https://pbs.twimg.com/card.jpg"], caption: "On type" }]
+}
+
+test "a long post is completed from the page and never from a reply" {
+    assert whole_of("It all began", ["Great, and long enough to be mistaken", "It all began with a line"]) == "It all began with a line"
+    assert whole_of("It all began", ["Great", "It all"]) == "It all began"
+}
+
+test "the headline is the first line, cut at a word" {
+    assert headline(Post { words: "One line\nand another" }) == "One line"
+    assert headline(Post { author: "Ann" }) == "Post by Ann"
+    let long = headline(Post { words: "naïve ".repeat(40) })
+    assert long.len() <= 113
+    assert long.ends_with("naïve…")
+}
+
+test "nothing in a post can add to the card it is drawn on" {
+    let html = card_html(Post { author: "<script>a</script>", handle: "@\"x", site: "X", words: "</p><img src=x onerror=1>" }, "", [])
+    assert !html.contains("<script")
+    assert !html.contains("<img")
+    assert html.contains("&lt;/p&gt;&lt;img src=x onerror=1&gt;")
+    assert html.contains("@&quot;x · X")
+}
+
+test "a login page is told from the page that was asked for" {
+    assert is_wall(Seen { path: "/accounts/login/" }, "https://www.instagram.com/p/a/")
+    assert is_wall(Seen { path: "/acme", is_login: true }, "https://linear.app/acme")
+    assert !is_wall(Seen { path: "/login", is_login: true }, "https://example.com/login")
+    assert !is_wall(Seen { path: "/work" }, "https://example.com/work")
+}

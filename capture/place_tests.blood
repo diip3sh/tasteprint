@@ -1,0 +1,82 @@
+namespace capture
+
+test "a link says what it points at" {
+    assert place("https://x.com/uxgodwin/status/2135742907542044709?s=20") == .Post("2135742907542044709")
+    assert place("https://mobile.twitter.com/a/status/12/photo/1") == .Post("12")
+    assert place("https://x.com/uxgodwin") == .Page
+    assert place("https://dribbble.com/shots/28007295-Mitten") == .Piece("image")
+    assert place("https://dribbble.com/shots") == .Page
+    assert place("https://in.pinterest.com/pin/424112489894679416/") == .Piece("image")
+    assert place("https://www.instagram.com/p/CUbHfhpswxt/") == .Piece("post")
+    assert place("https://bsky.app/profile/bsky.app/post/3l6oveex3ii2l") == .Piece("post")
+    assert place("https://bsky.app/profile/bsky.app") == .Page
+    assert place("https://example.com/a/Film.MP4?x=1") == .File
+    // Only the site itself counts, not one that ends the same.
+    assert place("https://notdribbble.com/shots/1-a") == .Page
+    assert place("not a link") == .Page
+}
+
+test "a Figma link keeps its kind, its key and the frame it points at" {
+    let whole = place("https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Dither?node-id=0-1&p=f")
+    assert whole == .Canvas(Sheet { kind: "design", key: "AbCdEfGhIjKlMnOpQrStUv", node: "0-1" })
+    assert place("https://figma.com/file/abc/Old?node-id=12%3A34") == .Canvas(Sheet { kind: "design", key: "abc", node: "12-34" })
+    assert place("https://figma.com/board/abc") == .Canvas(Sheet { kind: "board", key: "abc", node: "" })
+    // Whatever else is in the link does not end up in the address of the embed.
+    assert place("https://figma.com/design/abc/x?node-id=1%22onload") == .Canvas(Sheet { kind: "design", key: "abc", node: "" })
+    assert place("https://www.figma.com/community/file/1035203688168086460") == .Piece("canvas")
+    assert Sheet { kind: "design", key: "abc", node: "0-1" }.is_whole()
+    assert !Sheet { kind: "design", key: "abc", node: "12-34" }.is_whole()
+}
+
+test "every form of a YouTube link leads to the same video" {
+    let links = [
+        "https://www.youtube.com/watch?list=x&v=dQw4w9WgXcQ&t=3", "https://youtu.be/dQw4w9WgXcQ?si=a"
+        "https://m.youtube.com/shorts/dQw4w9WgXcQ", "https://youtube.com/embed/dQw4w9WgXcQ"
+    ]
+    for link in links { assert place(link) == youtube("dQw4w9WgXcQ") }
+    assert place("https://www.youtube.com/@someone") == .Page
+    assert place("https://www.youtube.com/watch?v=../../etc") == .Page
+}
+
+test "sites that describe their videos are asked about the saved link" {
+    let about = "https://vimeo.com/api/oembed.json?width=1920&url=https%3A%2F%2Fvimeo.com%2F76979871"
+    assert place("https://vimeo.com/76979871") == .Film { about, stills: [], frames: [] }
+    assert place("https://vimeo.com/features") == .Page
+    assert described("https://www.pinterest.com/pin/1/") is .Some(_)
+    assert described("https://www.pinterest.com/ideas/") is .None
+}
+
+test "a post is embedded by its own address" {
+    assert embed_of("https://www.instagram.com/p/CUb/?img_index=2") == .Some("https://www.instagram.com/p/CUb/embed/captioned/")
+    assert embed_of("https://www.threads.com/@a/post/C1/media?x=1") == .Some("https://www.threads.com/@a/post/C1/embed")
+    assert embed_of("https://www.instagram.com/someone/") is .None
+}
+
+test "pictures are asked for in better quality first" {
+    assert larger("https://pbs.twimg.com/media/A.jpg")[0] == "https://pbs.twimg.com/media/A.jpg?name=orig"
+    assert larger("https://i.pinimg.com/236x/77/af/a.jpg")[0] == "https://i.pinimg.com/originals/77/af/a.jpg"
+    assert larger("https://cdn.dribbble.com/userupload/1/a.png?resize=400x0")[0] == "https://cdn.dribbble.com/userupload/1/a.png"
+    // The one the page named is always the last resort.
+    assert larger("https://example.com/a.jpg?w=2") == ["https://example.com/a.jpg?w=2"]
+}
+
+test "a page cannot send the download to this Mac or its network" {
+    let page = "https://example.com/work"
+    assert may_fetch("https://cdn.example.net/a.jpg", page)
+    assert may_fetch("https://8.8.8.8/a.jpg", page)
+    let refused = [
+        "file:///etc/passwd", "ftp://example.com/a", "http://localhost/a", "http://127.0.0.1/a", "http://10.0.0.1/a"
+        "http://192.168.1.1/a", "http://172.16.0.1/a", "http://169.254.169.254/a", "http://[::1]/a", "http://printer.local/a"
+        "http://localhost./a", "http://127.1/a", "http://0177.0.0.1/a", "http://0x7f.0.0.1/a", "http://127.0.0.0x1/a", "http://2130706433/a"
+    ]
+    for link in refused { assert !may_fetch(link, page) }
+    // Someone who saves a link from their own machine may have its pictures.
+    assert may_fetch("http://localhost:3000/a.jpg", "http://localhost:3000/")
+}
+
+test "videos stay where a site keeps them" {
+    assert keeps_its_videos("https://www.instagram.com/reel/abc/")
+    assert keeps_its_videos("https://www.youtube.com/clip/abc")
+    assert !keeps_its_videos("https://x.com/a/status/1")
+    assert !keeps_its_videos("https://dribbble.com/shots/1-a")
+}

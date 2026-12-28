@@ -1,0 +1,146 @@
+namespace magpie
+
+// What the windows say about a save.
+
+/// The place a link leads to, without the part everyone knows.
+fn address(item: library.Item) -> str {
+    match item.source { .Link(url) => url.replace("https://", ""), .Image => "Image" }
+}
+
+/// What it is: the heading, else the page's own title, else its address.
+fn name_of(item: library.Item) -> str {
+    if item.read() is .Some(r) && !r.heading.is_empty() { return r.heading.clone() }
+    if item.evidence.title.is_empty() { address(item) } else { item.evidence.title.clone() }
+}
+
+/// A kind as one word, the way it stands on the page of a save.
+fn kind_name(kind: str) -> str { if kind.is_empty() { "" } else { "${std.text.ascii_upper_str(kind[0..1].clone())}${kind[1..]}" } }
+
+/// A kind as the name of a filter.
+fn kind_filter(kind: str) -> str {
+    match kind {
+        "gallery" => "Galleries"
+        "motion" | "type" => kind_name(kind)
+        _ => "${kind_name(kind)}s"
+    }
+}
+
+/// `14:05`, in the time of this Mac.
+priv fn clock(t: std.time.DateTime) -> str { "${two(t.time.hour.to_u64())}:${two(t.time.minute.to_u64())}" }
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// `0:08`, for where a film is.
+fn minutes(seconds: f64) -> str {
+    let whole = std.num.max(seconds, 0.0).to_u64()
+    "${whole / 60}:${two(whole % 60)}"
+}
+
+/// When something was saved, the way people say it.
+@derive(Eq, Show, Default)
+pub struct When {
+    /// `Today`, `Yesterday`, `24 Dec` or `24 Dec 2025`.
+    pub day: str = ""
+    pub time: str = ""
+}
+
+fn when(then: std.time.DateTime, now: std.time.DateTime) -> When {
+    let ago = std.time.days_from_civil(now.date) - std.time.days_from_civil(then.date)
+    let month = std.time.month_short(then.date.month)
+    let day = if ago == 0 { "Today" } else if ago == 1 { "Yesterday" }
+        else if then.date.year == now.date.year { "${then.date.day.to_u64()} $month" }
+        else { "${then.date.day.to_u64()} $month ${then.date.year}" }
+    When { day, time: clock(then) }
+}
+
+/// The two texts on a picture, or on the card of a save without one.
+pub struct Caption {
+    first: str
+    /// The first line is the user's note.
+    yours: bool
+    second: str
+    /// The second line says less than a heading does.
+    quiet: bool
+}
+
+/// `waited` is how long it has been capturing, and `day` when it was saved.
+fn caption(item: library.Item, waited: u64, day: str, query: str) -> Caption {
+    let yours = !item.note.is_empty()
+    let first = if yours { item.note.clone() } else if has_picture(item) { name_of(item) } else { address(item) }
+    match item.state {
+        .Queued => return Caption { first, yours, second: "Waiting its turn", quiet: true }
+        .Capturing => return Caption { first, yours, second: "Capturing, $waited s", quiet: true }
+        .Failed(_) => if !has_picture(item) { return Caption { first, yours, second: if yours { address(item) } else { day.clone() }, quiet: !yours } }
+        .Ready => {}
+    }
+    let second = if yours { name_of(item) } else {
+        let tags = item.all_tags()
+        tags.truncate(3)
+        if tags.is_empty() { day.clone() } else { std.text.join(tags, ", ") }
+    }
+    if matched(item, query, "$first $second") is .Some(found) { return Caption { first, yours, second: found, quiet: true } }
+    Caption { first, yours, second, quiet: !yours }
+}
+
+/// What a screen reader says about a card: what stands on it, and what can only be seen.
+fn spoken(item: library.Item, mark: Mark, waited: u64) -> str {
+    let state = match item.state {
+        .Queued => "Waiting its turn"
+        .Capturing => "Capturing, $waited seconds"
+        .Failed(why) => { let (first, rest) = failure(why); "$first $rest" }
+        .Ready => ""
+    }
+    let shows = match mark {
+        .None => ""
+        .Several(n) => "$n pictures"
+        .Film(seconds) => "Film, ${minutes(seconds)}"
+        .Gif => "Moving picture"
+    }
+    let parts = [item.note.clone(), if has_picture(item) { name_of(item) } else { address(item) }, kind_name(item.kind()), if settled(item) { shows } else { "" }, state]
+    std.text.join([part.clone() for part in parts if !part.is_empty()], ", ")
+}
+
+fn has_picture(item: library.Item) -> bool { item.evidence.shots > 0 || !item.evidence.media.is_empty() }
+
+/// The words that made a search find this, when what is shown already does not have them.
+priv fn matched(item: library.Item, query: str, shown: str) -> Option<str> {
+    let wanted = [word.clone() for word in std.text.ascii_lower_str(query).split(" ") if !word.is_empty()]
+    if wanted.is_empty() || find_word(shown, wanted) is .Some(_) { return .None }
+    let e = item.evidence
+    let keep = if item.read() is .Some(r) { r.keep.clone() } else { "" }
+    let places = [
+        std.text.join(item.all_tags(), ", "), kind_name(item.kind()), name_of(item), item.description.clone(), keep, e.title.clone()
+        address(item), e.author.clone(), std.text.join([font.family.clone() for font in e.fonts], ", "), e.summary.clone(), e.text.clone()
+    ]
+    for place in places {
+        if find_word(place, wanted) is .Some(at) {
+            // A few words before it are enough to see where it stands.
+            let from = at
+            let before: u64 = 0
+            while from > 0 && before < 3 {
+                from -= 1
+                if std.text.byte(place, from) == ' ' { before += 1 }
+            }
+            if from == 0 { return .Some(one_paragraph(place)) }
+            return .Some("…${one_paragraph(place[from..].clone()).trim()}")
+        }
+    }
+    .None
+}
+
+/// Where one of the words begins, at the start of a word.
+priv fn find_word(text: str, wanted: Vec<str>) -> Option<u64> {
+    let low = std.text.ascii_lower_str(text)
+    for word in wanted {
+        let from: u64 = 0
+        while (try std.text.find_from(low, word, from)) is .Ok(start) {
+            if start == 0 || !is_letter(std.text.byte(low, start - 1)) { return .Some(start) }
+            from = start + word.len()
+        }
+    }
+    .None
+}
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c > 127 }
+
+/// Without line breaks, and no longer than a line can be.
+priv fn one_paragraph(text: str) -> str { text[0..text.floor_char_boundary(400)].clone().replace("\n", " ").replace("  ", " ") }

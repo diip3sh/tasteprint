@@ -1,0 +1,664 @@
+namespace magpie
+
+/// The column with the facts about a save.
+const FACTS: f32 = 284.0
+const FACTS_ROOM: f32 = FACTS + WINDOW_EDGE + 32.0
+/// The width of the words before a fact.
+const LABEL: f32 = 64.0
+const STRIP: f32 = 48.0
+const FILM_STRIP: f32 = 240.0
+const STRIP_GAP: f32 = 12.0
+/// How far the ring around the file on show reaches out of it.
+const STRIP_RING: f32 = 6.0
+const UNDER: f32 = 18.0
+
+fn facts_id() -> ui.Id { library_id().child("facts") }
+priv fn about_id() -> ui.Id { facts_id().child("column").child("about") }
+fn note_field() -> ui.Id { about_id().child("note") }
+fn tags_field() -> ui.Id { about_id().child("props").child("tags").child("field") }
+fn kind_row_id() -> ui.Id { about_id().child("props").child("kind") }
+/// The surface behind words that can be pressed reaches this far out at both sides.
+const REACH: f32 = 10.0
+
+/// Where the picture of the open save stands. It is never cropped, and never larger than it is.
+fn stage(s: App, item: library.Item) -> ui.Rect {
+    let all = things(s.shelf, item)
+    let room = stage_room(s, all)
+    if s.file >= all.len() { return fit_in(room, SCREEN, 0.0) }
+    let thing = all[s.file]
+    let shape = thing.shape
+    if item.evidence.media.is_empty() && picture(s, item, thing.still, FULL) is .Some(p) { shape = p.shape }
+    fit_in(room, shape, thing.wide)
+}
+
+priv fn stage_room(s: App, all: Vec<Thing>) -> ui.Rect {
+    let low = if has_strip(all) { s.size.h - 118.0 } else { s.size.h - 60.0 }
+    ui.Rect { x: WINDOW_EDGE, y: PICTURES_TOP, w: s.size.w - WINDOW_EDGE - FACTS_ROOM, h: low - PICTURES_TOP }
+}
+
+/// A film has one also when it is alone: it is its time line.
+priv fn has_strip(all: Vec<Thing>) -> bool { all.len() > 1 || (all.len() == 1 && all[0].film) }
+
+priv fn fit_in(room: ui.Rect, shape: f32, widest: f32) -> ui.Rect {
+    let w = std.num.min(room.w, room.h * shape)
+    if widest > 0.0 { w = std.num.min(w, widest) }
+    let h = w / shape
+    ui.Rect { x: (room.x + (room.w - w) / 2.0).round(), y: (room.y + (room.h - h) / 2.0).round(), w: w.round(), h: h.round() }
+}
+
+fn between(a: ui.Rect, b: ui.Rect, p: f32) -> ui.Rect {
+    ui.Rect { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, w: a.w + (b.w - a.w) * p, h: a.h + (b.h - a.h) * p }
+}
+
+/// A box at a place of its own in the window.
+@inline
+priv fn at_place(mut v: ui.View<Msg>, key: str, r: ui.Rect, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("box", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h) }) { mut v => body(mut v) }
+    }
+}
+
+/// The picture on its way between the library and the page.
+fn draw_growing(s: App, grown: f32, l: Look, mut v: ui.View<Msg>) {
+    let moving = if s.open is .Some(_) { grown < 1.0 } else { grown > 0.0 }
+    if !moving { return }
+    let .Some(from) = s.from else { return }
+    let item = if s.open is .Some(open) { open.clone() } else if place_in(s, s.last) is .Some(at) { s.items[at].clone() } else { return }
+    let r = between(from, stage(s, item), grown)
+    at_place(mut v, "growing", r) { mut v =>
+        framed(mut v, "picture", ui.Size { w: r.w, h: r.h }, 8.0, l.line, l.raised) { mut v, fit =>
+            draw_file(s, item, s.file, fit, 1.0, mut v)
+            // A film that played on its card grows with the frame it was at.
+            if s.film.on && s.film.frame() is .Some(frame) { v.image("frame", fit, frame) }
+            if s.open is .Some(_) { return }
+            // The library shows the still of the first file, so on the way back that comes over what was on show.
+            if s.film.on || s.file > 0 { draw_file(s, item, 0, fit, 1.0 - grown, mut v) }
+        }
+    }
+}
+
+/// The still of a file, over the whole of `fit`.
+priv fn draw_file(s: App, item: library.Item, file: u64, fit: ui.Size, opacity: f32, mut v: ui.View<Msg>) {
+    let all = things(s.shelf, item)
+    if file >= all.len() { return }
+    if picture(s, item, all[file].still, FULL) is .Some(p) && p.image is .Some(image) {
+        v.stack("file$file", ui.Box { style: v.style(ui.Style { opacity }) }) { mut v => cover(mut v, "cover", fit, image, p.shape) }
+    }
+}
+
+/// The file on show. A film or a GIF moves in the place of its still, and a click on a film pauses it.
+priv fn draw_shown(s: App, item: library.Item, size: ui.Size, l: Look, mut v: ui.View<Msg>) {
+    framed(mut v, "picture", size, 8.0, l.line, l.raised) { mut v, fit =>
+        draw_file(s, item, s.file, fit, 1.0, mut v)
+        if !s.film.on { return }
+        if s.film.frame() is .Some(frame) { v.image("frame", fit, frame) }
+        if !s.film.is_on() { return }
+        v.col("film", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), align: .Center, justify: .Center }) { mut v =>
+            v.on_click(.Play)
+            v.describe(0, if s.film.paused { "Play" } else { "Pause" })
+            if s.film.paused { draw_play_mark(s, mut v) }
+        }
+    }
+}
+
+const PLAY_MARK: f32 = 44.0
+
+priv fn draw_play_mark(s: App, mut v: ui.View<Msg>) {
+    let round = v.style(ui.Style { bg: .Some(black(0.6)), radius: PLAY_MARK / 2.0 })
+    // A triangle looks centred when it stands a little to the right.
+    v.row("mark", ui.Box { w: .Fixed(PLAY_MARK), h: .Fixed(PLAY_MARK), align: .Center, justify: .Center, pad: ui.Insets { left: 2.0, top: 0.0, right: 0.0, bottom: 0.0 }, style: round }) { mut v =>
+        if s.art is .Some(art) { v.image("play", ui.Size { w: icon_size(.Play), h: icon_size(.Play) }, art.icon(.Play, false)) }
+    }
+}
+
+fn draw_page(s: App, item: library.Item, grown: f32, l: Look, mut v: ui.View<Msg>) {
+    let all = things(s.shelf, item)
+    let r = stage(s, item)
+    if grown >= 1.0 || s.from is .None {
+        at_place(mut v, "stage", r) { mut v =>
+            if all.is_empty() || !settled(item) { draw_unfinished(s, item, ui.Size { w: r.w, h: r.h }, l, mut v) } else { draw_shown(s, item, ui.Size { w: r.w, h: r.h }, l, mut v) }
+        }
+    }
+    draw_under(s, item, all, r, l, mut v)
+    if has_strip(all) { draw_strip(s, item, all, l, mut v) }
+    draw_facts(s, item, l, mut v)
+    draw_page_top(s, item, l, mut v)
+}
+
+/// A save whose capture has not ended well yet.
+priv fn draw_unfinished(s: App, item: library.Item, size: ui.Size, l: Look, mut v: ui.View<Msg>) {
+    let failed = if item.state is .Failed(why) { why.clone() } else { "" }
+    framed(mut v, "picture", size, 8.0, l.line, l.raised) { mut v, fit =>
+        if settled(item) {
+            if !failed.is_empty() { draw_failed(item.id, failed, fit, l, mut v) }
+            return
+        }
+        let (field, seconds) = (whole(fit), busy_for(s, item))
+        if dots_for(s, field, seconds) is .Some(image) { v.image("dots", fit, image) }
+        for d in s.dots { if d.size == field && dots_for(s, field, seconds) is .None { v.image("dots", fit, d.image) } }
+    }
+}
+
+priv fn draw_failed(id: i64, why: str, fit: ui.Size, l: Look, mut v: ui.View<Msg>) {
+    let (first, rest) = failure(why)
+    v.col("failed", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), justify: .End, pad: ui.Insets.all(15.0) }) { mut v =>
+        two_tones(mut v, "why", first, rest, std.num.min(fit.w - 30.0, 270.0), l)
+        v.spacer("gap", .Fill, .Fixed(12.0))
+        filled_button(mut v, "again", "Try again", 8.0, l, .Again { id })
+    }
+}
+
+/// The words of a picture, and the time of a film.
+priv fn draw_under(s: App, item: library.Item, all: Vec<Thing>, r: ui.Rect, l: Look, mut v: ui.View<Msg>) {
+    if s.file >= all.len() {
+        let text = if item.state is .Queued { "Waiting its turn" } else if item.state is .Capturing { "Capturing, ${waited(s, item.id)} s" } else { "" }
+        if !text.is_empty() { at_place(mut v, "under", ui.Rect { x: r.x, y: r.y + r.h + 8.0, w: r.w, h: UNDER }) { mut v => v.text("words", text, words(mut v, 13.0, PLAIN, l.third)) } }
+        return
+    }
+    let thing = all[s.file]
+    let caption = if thing.caption == item.evidence.title || thing.caption == name_of(item) { "" } else { thing.caption.clone() }
+    if !thing.film {
+        if !caption.is_empty() { at_place(mut v, "under", ui.Rect { x: r.x, y: r.y + r.h + 8.0, w: r.w, h: UNDER }) { mut v => one_line(mut v, "words", caption, 13.0, PLAIN, r.w, UNDER, l.second) } }
+        return
+    }
+    let time = "${minutes(if s.film.is_on() { s.film.at } else { thing.at })} / ${minutes(thing.seconds)}"
+    let wide = v.measure_text(time, sf(12.0, PLAIN)).ceil()
+    let sound = s.film.is_on() && s.film.has_sound
+    // The surface of the button reaches further than its word, which ends where the picture does.
+    at_place(mut v, "under", ui.Rect { x: r.x, y: r.y + r.h + 8.0 + (UNDER - ROW) / 2.0, w: r.w + (if sound { 10.0 } else { 0.0 }), h: ROW }) { mut v =>
+        v.row("line", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            if !caption.is_empty() { one_line(mut v, "words", caption, 13.0, PLAIN, r.w - wide - 90.0, UNDER, l.second) }
+            v.space()
+            v.text_box("time", time, .Fixed(wide), .Fixed(16.0), words_right(mut v, 12.0, PLAIN, l.third))
+            if sound {
+                v.spacer("gap", .Fixed(2.0), .Fixed(1.0))
+                quiet_button(mut v, "sound", if s.film.loud { "Mute" } else { "Unmute" }, false, l, .Sound)
+            }
+        }
+    }
+}
+
+priv fn strip_width(s: App, item: library.Item, thing: Thing) -> f32 {
+    if !thing.frames.is_empty() { return FILM_STRIP }
+    let shape = thing.shape
+    if item.evidence.media.is_empty() && picture(s, item, thing.still, SMALL) is .Some(p) { shape = p.shape }
+    (STRIP * std.num.clamp(shape, 0.62, 2.2)).round()
+}
+
+/// Every file of the save, small. It stays where it is while the picture above it changes.
+priv fn draw_strip(s: App, item: library.Item, all: Vec<Thing>, l: Look, mut v: ui.View<Msg>) {
+    let widths = [strip_width(s, item, thing) for thing in all]
+    let whole: f32 = -STRIP_GAP
+    for w in widths { whole += w + STRIP_GAP }
+    let room = s.size.w - WINDOW_EDGE - FACTS_ROOM
+    let slid = strip_slid(widths, s.file, room, whole)
+    let y = s.size.h - 72.0
+    // The ring reaches out of the pictures, so the part that is cut to does too.
+    at_place(mut v, "strip", ui.Rect { x: WINDOW_EDGE - STRIP_RING, y: y - STRIP_RING, w: room + STRIP_RING * 2.0, h: STRIP + STRIP_RING * 2.0 }) { mut v =>
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("clip", ui.Box { h: .Fill, style: clip }) { mut v =>
+            let x: f32 = -slid
+            for at in 0..all.len() {
+                let w = widths[at]
+                if x + w > -40.0 && x < room + 40.0 { draw_thumb(s, item, all[at], at, x, w, l, mut v) }
+                x += w + STRIP_GAP
+            }
+            if slid > 0.0 { strip_end(mut v, "before", true, room, l) }
+            if whole - slid > room + 1.0 { strip_end(mut v, "after", false, room, l) }
+        }
+    }
+}
+
+/// How far the strip is moved to the left, so that the file on show is in sight with a bit of the next one.
+fn strip_slid(widths: Vec<f32>, file: u64, room: f32, whole: f32) -> f32 {
+    if whole <= room || file >= widths.len() { return 0.0 }
+    let left: f32 = 0.0
+    for at in 0..file { left += widths[at] + STRIP_GAP }
+    std.num.clamp(left + widths[file] / 2.0 - room / 2.0, 0.0, whole - room).round()
+}
+
+priv fn strip_end(mut v: ui.View<Msg>, key: str, left: bool, room: f32, l: Look) {
+    v.row(key, ui.Box { h: .Fill, justify: if left { .Start } else { .End } }) { mut v =>
+        fade(mut v, "fade", 48.0, false, left, l)
+    }
+}
+
+priv fn draw_thumb(s: App, item: library.Item, thing: Thing, at: u64, x: f32, w: f32, l: Look, mut v: ui.View<Msg>) {
+    let on = at == s.file
+    v.col_at("at", at, ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max(x, 0.0), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let ring = v.style(ui.Style { radius: 12.0, border_w: 2.0, border: .Some(if on { l.third } else { l.third.with_alpha(0.0) }), pad: ui.Insets.all(STRIP_RING), transition: .Snap })
+        // What sticks out at the left is cut off by moving it inside its box.
+        let cut = std.num.min(x, 0.0)
+        v.col("ring", ui.Box { w: .Fixed(w + STRIP_RING * 2.0 + cut), h: .Fill, align: .End, style: ring }) { mut v =>
+            if on && thing.film {
+                v.on_drag { e => match e.kind {
+                    .Start | .Move => .Some(Msg.Seek { share: along(e, x, w), held: true })
+                    .End => .Some(Msg.Seek { share: along(e, x, w), held: false })
+                    .Cancel => .Some(Msg.Seek { share: along(e, x, w), held: false })
+                } }
+            } else { v.on_click(.File { at }) }
+            v.describe(if on { ui.SELECTED } else { 0 }, if thing.film { "Film" } else { "Picture ${at + 1}" })
+            framed(mut v, "picture", ui.Size { w, h: STRIP }, 6.0, l.line, l.raised) { mut v, fit =>
+                if thing.frames.is_empty() {
+                    if picture(s, item, thing.still, SMALL) is .Some(p) && p.image is .Some(image) { cover(mut v, "cover", fit, image, p.shape) }
+                } else { draw_frames(s, item, thing, fit, mut v) }
+                if on && s.film.is_on() && thing.seconds > 0.0 { draw_head((s.film.at / thing.seconds).to_f32() * w - 1.0, fit, mut v) }
+            }
+        }
+    }
+}
+
+/// How far along its time line a film is held.
+priv fn along(e: ui.DragEvent, x: f32, w: f32) -> f32 { ui.clamp01((e.x - WINDOW_EDGE - x) / w) }
+
+/// A thin line where the film is, with a dark edge so that it also shows on white.
+priv fn draw_head(x: f32, fit: ui.Size, mut v: ui.View<Msg>) {
+    v.row("head", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: ui.Insets { left: std.num.clamp(x - 2.0, 0.0, fit.w - 4.0), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let edge = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.79)), pad: ui.Insets.xy(1.0, 0.0) })
+        v.row("edge", ui.Box { w: .Fixed(4.0), h: .Fill, style: edge }) { mut v =>
+            v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)) }) })
+        }
+    }
+}
+
+/// The key frames of a film side by side, each as wide as the time it stands for.
+priv fn draw_frames(s: App, item: library.Item, thing: Thing, fit: ui.Size, mut v: ui.View<Msg>) {
+    v.row("frames", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h) }) { mut v =>
+        let from: f32 = 0.0
+        for at in 0..thing.frames.len() {
+            let to = if at + 1 == thing.frames.len() { fit.w } else {
+                (((thing.frames[at].at + thing.frames[at + 1].at) / 2.0 / thing.seconds).to_f32() * fit.w).round()
+            }
+            let size = ui.Size { w: std.num.max(to - from, 1.0), h: fit.h }
+            let clip = v.style(ui.Style { clip_children: true })
+            v.stack_ix(at, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: clip }) { mut v =>
+                if picture(s, item, thing.frames[at].path, SMALL) is .Some(p) && p.image is .Some(image) { cover(mut v, "cover", size, image, p.shape) }
+            }
+            from = to
+        }
+    }
+}
+
+/// Back, where you are, the page itself, and everything else.
+priv fn draw_page_top(s: App, item: library.Item, l: Look, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { h: .Fixed(TOP_BAR), align: .Center, pad: ui.Insets { left: BESIDE_LIGHTS, top: 0.0, right: WINDOW_EDGE, bottom: 0.0 } }) { mut v =>
+        disc_button(s, mut v, "back", "Back to the library", .Back, false, l, .Back { grow: true })
+        if place_in(s, item.id) is .Some(at) {
+            v.spacer("gap", .Fixed(10.0), .Fixed(1.0))
+            let style = v.style(ui.Style { font: sf(13.0, PLAIN), color: .Some(l.third) })
+            v.text("place", "${at + 1} of ${s.items.len()}", style)
+        }
+        v.space()
+        if item.source is .Link(_) {
+            way_out(s, mut v, "out", "Open page", l, .Do { act: .Page })
+            v.spacer("gap2", .Fixed(8.0), .Fixed(1.0))
+        }
+        let open = s.menu is .Save
+        disc_button(s, mut v, "more", "More", .More, open, l, if open { .CloseMenu } else { .OpenMenu { menu: .Save, at: .None, fade: true } })
+    }
+}
+
+priv fn draw_facts(s: App, item: library.Item, l: Look, mut v: ui.View<Msg>) {
+    let x = s.size.w - WINDOW_EDGE - FACTS
+    v.col("facts", ui.Box { h: .Fill, pad: ui.Insets { left: x - REACH, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.scroll("column", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: PICTURES_TOP, right: WINDOW_EDGE, bottom: PICTURES_TOP } }) { mut v =>
+            v.col("about", ui.Box { pad: PAST_REACH }) { mut v =>
+                draw_note(s, item.note, l, FACTS, mut v)
+                let heading = lines(mut v, name_of(item), sf(15.0, PLAIN), FACTS, 3)
+                v.spacer("gap", .Fill, .Fixed(4.0))
+                paragraph(mut v, "heading", heading, 20.0, words(mut v, 15.0, PLAIN, l.second))
+                v.spacer("gap2", .Fill, .Fixed(16.0))
+                draw_props(s, item, l, mut v)
+            }
+            draw_say(s, item, l, mut v)
+            draw_colours(s, item, l, mut v)
+            draw_type(item, l, mut v)
+            draw_corners(item, l, mut v)
+            draw_motion(item, l, mut v)
+        }
+    }
+    at_place(mut v, "above", ui.Rect { x, y: 0.0, w: FACTS + WINDOW_EDGE, h: PICTURES_TOP }) { mut v =>
+        v.col("fades", ui.Box {}) { mut v =>
+            v.rect("solid", ui.Box { h: .Fixed(SOLID), style: v.style(ui.Style { bg: .Some(l.page) }) })
+            fade(mut v, "fade", PICTURES_TOP - SOLID, true, true, l)
+        }
+    }
+    at_place(mut v, "below", ui.Rect { x, y: s.size.h - PICTURES_TOP, w: FACTS + WINDOW_EDGE, h: PICTURES_TOP }) { mut v => fade(mut v, "fade", PICTURES_TOP, true, false, l) }
+}
+
+@inline
+priv fn prop(mut v: ui.View<Msg>, key: str, label: str, high: f32, l: Look, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: .Fixed(high), align: .Center }) { mut v =>
+        v.text_box("label", label, .Fixed(LABEL), .Fixed(16.0), words(mut v, 12.0, PLAIN, l.third))
+        body(mut v)
+    }
+}
+
+const VALUE: f32 = FACTS - LABEL
+
+/// The facts to look up. The kind and the tags can be changed where they stand.
+priv fn draw_props(s: App, item: library.Item, l: Look, mut v: ui.View<Msg>) {
+    v.col("props", ui.Box {}) { mut v =>
+        let kind = item.kind()
+        let over = v.is_hovered(v.scope_id().child("kind"))
+        prop(mut v, "kind", "Kind", 24.0, l) { mut v =>
+            v.on_click(.OpenMenu { menu: .Kinds, at: if kind.is_empty() { .None } else { .Some(kind_row(kind).to_i64()) }, fade: true })
+            v.describe(0, if kind.is_empty() { "No kind" } else { kind_name(kind) })
+            let ink = if over || s.menu is .Kinds { l.text } else if kind.is_empty() { l.third } else { l.second }
+            v.text_box("value", if kind.is_empty() { "Choose a kind" } else { kind_name(kind) }, .Fill, .Fixed(18.0), words(mut v, 13.0, PLAIN, ink))
+        }
+        if item.source is .Link(url) { fact(mut v, "from", "From", library.site(url), l) }
+        if !item.evidence.author.is_empty() { fact(mut v, "by", "By", item.evidence.author, l) }
+        fact(mut v, "saved", "Saved", if s.when.day.is_empty() { "" } else { "${s.when.day} at ${s.when.time}" }, l)
+        draw_tags(s, item, l, mut v)
+    }
+}
+
+priv fn fact(mut v: ui.View<Msg>, key: str, label: str, value: str, l: Look) {
+    prop(mut v, key, label, 24.0, l) { mut v => one_line(mut v, "value", value, 13.0, PLAIN, VALUE, 18.0, l.second) }
+}
+
+priv fn draw_tags(s: App, item: library.Item, l: Look, mut v: ui.View<Msg>) {
+    let tags = std.text.join(item.all_tags(), ", ")
+    if s.editing is .Tags {
+        prop(mut v, "tags", "Tags", 24.0, l) { mut v =>
+            let style = v.style(ui.Style { font: sf(13.0, PLAIN), color: .Some(l.text), pad: ui.Insets.xy(0.0, 3.0), bg: .Some(l.page), border_w: 0.0, caret_ink: .Some(l.wing), focus_for: ui.Id.none() })
+            v.field("field", "Words with commas between them", s.tags, ui.FieldSpec { h: .Fixed(24.0), style }) { move text => Msg.TagsText { text } }
+            v.on_input { move e => match e.kind { .Focus => .Send(Msg.Typing { on: true }), .Blur => .Send(Msg.Typing { on: false }), _ => .Pass } }
+            v.on_key(.Escape, ui.Mods {}, .Escape)
+            v.on_key(.Enter, ui.Mods {}, .Keep)
+        }
+        return
+    }
+    let broken: Vec<str> = if tags.is_empty() { ["Add a tag"] } else { lines(mut v, tags, sf(13.0, PLAIN), VALUE, 4) }
+    let over = v.is_hovered(v.scope_id().child("tags"))
+    prop(mut v, "tags", "Tags", std.num.max(18.0 * broken.len().to_f32(), 24.0), l) { mut v =>
+        v.on_click(.Do { act: .Tags })
+        v.describe(0, tags)
+        let ink = if over { l.text } else if tags.is_empty() { l.third } else { l.second }
+        paragraph(mut v, "value", broken, 18.0, words(mut v, 13.0, PLAIN, ink))
+    }
+}
+
+@inline
+priv fn section(mut v: ui.View<Msg>, key: str, label: str, below: f32, l: Look, body: |mut ui.View<Msg>| -> ()) {
+    v.spacer("$key-gap", .Fill, .Fixed(22.0))
+    v.col(key, ui.Box { pad: PAST_REACH }) { mut v =>
+        if !label.is_empty() {
+            v.text_box("label", label, .Fill, .Fixed(16.0), words(mut v, 12.0, PLAIN, l.third))
+            v.spacer("below", .Fill, .Fixed(below))
+        }
+        body(mut v)
+    }
+}
+
+const PAST_REACH: ui.Insets = ui.Insets { left: REACH, top: 0.0, right: 0.0, bottom: 0.0 }
+
+const SHOWN_WORDS: u64 = 6
+
+/// What to take from it. When that is missing, one sentence says why.
+priv fn draw_say(s: App, item: library.Item, l: Look, mut v: ui.View<Msg>) {
+    let quiet = words(mut v, 13.0, PLAIN, l.third)
+    let plain = words(mut v, 13.0, PLAIN, l.second)
+    let failed = if item.state is .Failed(why) { why.clone() } else { "" }
+    if !failed.is_empty() && has_picture(item) {
+        // The older picture is still there, so only here can it be said.
+        section(mut v, "failed", "", 0.0, l) { mut v =>
+            let (first, rest) = failure(failed)
+            two_tones(mut v, "why", first, rest, FACTS, l)
+            v.spacer("gap", .Fill, .Fixed(8.0))
+            filled_button(mut v, "again", "Try again", 8.0, l, .Again { id: item.id })
+        }
+    }
+    if !item.description.is_empty() { return draw_words(s, "What your agent saw", item.description, l, mut v) }
+    if !settled(item) { return }
+    match item.reading {
+        .Done(r) => {
+            if !r.fault.is_empty() {
+                section(mut v, "say", "", 0.0, l) { mut v =>
+                    paragraph(mut v, "words", lines(mut v, r.fault, sf(13.0, PLAIN), FACTS, 4), 18.0, plain)
+                }
+                if item.source is .Link(_) { sentence_action(mut v, "Capture again", l, .Again { id: item.id }) }
+            } else if !r.keep.is_empty() { draw_words(s, "Worth keeping", r.keep, l, mut v) }
+        }
+        .Failed(_) => {
+            section(mut v, "say", "", 0.0, l) { mut v => v.text_box("words", "This one could not be read.", .Fill, .Fixed(18.0), plain) }
+            sentence_action(mut v, "Read again", l, .ReadAgain { id: item.id })
+        }
+        .Waiting | .Reading => if s.away.is_empty() && has_picture(item) {
+            section(mut v, "say", "", 0.0, l) { mut v => v.text_box("words", "Reading…", .Fill, .Fixed(18.0), quiet) }
+        }
+    }
+}
+
+priv fn draw_words(s: App, label: str, text: str, l: Look, mut v: ui.View<Msg>) {
+    let all = lines(mut v, text, sf(13.0, PLAIN), FACTS, 200)
+    let long = all.len() > SHOWN_WORDS && !s.more_words
+    let shown = if long { lines(mut v, text, sf(13.0, PLAIN), FACTS, SHOWN_WORDS) } else { all }
+    section(mut v, "say", label, 4.0, l) { mut v => paragraph(mut v, "words", shown, 18.0, words(mut v, 13.0, PLAIN, l.second)) }
+    if long { sentence_action(mut v, "More", l, .MoreWords) }
+}
+
+/// Under a sentence, with its words in line with those above.
+priv fn sentence_action(mut v: ui.View<Msg>, label: str, l: Look, move msg: Msg) {
+    v.spacer("gap", .Fill, .Fixed(4.0))
+    text_action(mut v, "action", label, l, move msg)
+}
+
+priv fn draw_colours(s: App, item: library.Item, l: Look, mut v: ui.View<Msg>) {
+    let palette = [swatch.clone() for swatch in item.evidence.palette if swatch.percent >= 1.0]
+    if palette.is_empty() { return }
+    section(mut v, "colours", "Colours", 9.0, l) { mut v =>
+        framed(mut v, "strip", ui.Size { w: FACTS, h: 36.0 }, 8.0, l.line, l.page) { mut v, fit =>
+            let total = 0.0
+            for swatch in palette { total += swatch.percent }
+            v.row("shares", ui.Box { h: .Fill }) { mut v =>
+                let from: f32 = 0.0
+                let sum = 0.0
+                for at in 0..palette.len() {
+                    sum += palette[at].percent
+                    let to = if at + 1 == palette.len() { fit.w } else { ((sum / total).to_f32() * fit.w).round() }
+                    v.rect("share$at", ui.Box { w: .Fixed(to - from), h: .Fill, style: v.style(ui.Style { bg: .Some(colour_of(palette[at].hex)) }) })
+                    from = to
+                }
+            }
+        }
+        v.spacer("gap", .Fill, .Fixed(7.0))
+        for row in 0..(palette.len() + 1) / 2 {
+            v.row_at("codes", row, ui.Box { h: .Fixed(22.0), gap: 24.0 }) { mut v =>
+                for at in row * 2..std.num.min(row * 2 + 2, palette.len()) { draw_code(s, at, palette[at], l, mut v) }
+            }
+        }
+    }
+}
+
+priv fn draw_code(s: App, at: u64, swatch: library.Swatch, l: Look, mut v: ui.View<Msg>) {
+    let code = std.text.ascii_upper_str(swatch.hex)
+    let over = v.is_hovered(v.scope_id().child("code$at"))
+    let copied = s.copied == code && s.ticks <= s.copied_at + 1
+    v.row("code$at", ui.Box { w: .Fixed((FACTS - 24.0) / 2.0), h: .Fill, align: .Center }) { mut v =>
+        v.on_click(.CopyCode { code: code.clone() })
+        v.describe(0, code)
+        let colour = colour_of(swatch.hex)
+        framed(mut v, "swatch", ui.Size { w: 12.0, h: 12.0 }, 4.0, l.line, colour) { mut _v, _fit => {} }
+        v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
+        let ink = if over || copied { l.text } else { l.second }
+        v.text_box("hex", if copied { "Copied" } else { code }, .Fill, .Fixed(16.0), words(mut v, 12.0, if copied { PLAIN } else { ui.FACE_MONO }, ink))
+        v.text_box("share", percent(swatch.percent), .Fixed(36.0), .Fixed(16.0), words_right(mut v, 12.0, PLAIN, l.third))
+    }
+}
+
+priv fn percent(share: f64) -> str { "${std.num.max(share, 1.0).round().to_u64()}%" }
+
+priv fn draw_type(item: library.Item, l: Look, mut v: ui.View<Msg>) {
+    let fonts = [font.clone() for font in item.evidence.fonts if font.percent >= 1.0]
+    fonts.truncate(4)
+    if fonts.is_empty() { return }
+    section(mut v, "type", "Type", 4.0, l) { mut v =>
+        for at in 0..fonts.len() {
+            v.row("font$at", ui.Box { h: .Fixed(22.0), align: .Center }) { mut v =>
+                one_line(mut v, "family", family_name(fonts[at].family), 13.0, PLAIN, FACTS - 48.0, 18.0, l.second)
+                v.text_box("share", percent(fonts[at].percent), .Fixed(48.0), .Fixed(16.0), words_right(mut v, 12.0, PLAIN, l.third))
+            }
+        }
+        let sizes = sizes_of(item.evidence.font_sizes)
+        if !sizes.is_empty() {
+            v.row("sizes", ui.Box { h: .Fixed(22.0), align: .Center }) { mut v =>
+                v.text_box("label", "Sizes", .Fixed(60.0), .Fixed(18.0), words(mut v, 13.0, PLAIN, l.second))
+                v.text_box("all", std.text.join(sizes, "\u{2002}"), .Fill, .Fixed(16.0), words_right(mut v, 12.0, PLAIN, l.third))
+            }
+        }
+    }
+}
+
+fn family_name(family: str) -> str {
+    match family { "-apple-system" | "system-ui" | "BlinkMacSystemFont" | "ui-sans-serif" => "System font", _ => family.clone() }
+}
+
+/// `14px / 21px` and the like as `32`, `20`, `14`: every size once, the largest first. Under 9 it is no text to read.
+fn sizes_of(all: Vec<str>) -> Vec<str> {
+    let found: Vec<i64> = []
+    for text in all {
+        let size = pixels(text).round().to_i64()
+        if size >= 9 && !found.contains(size) { found.push(size) }
+    }
+    found.sort_by { a, b => b.cmp(a) }
+    found.truncate(8)
+    ["$size" for size in found]
+}
+
+/// The number that a CSS length begins with.
+fn pixels(text: str) -> f64 {
+    let end: u64 = 0
+    let bytes: [u8] = text
+    while end < bytes.len() && ((bytes[end] >= '0' && bytes[end] <= '9') || bytes[end] == '.') { end += 1 }
+    std.num.parse_f64(text[0..end]) ?? 0.0
+}
+
+const MOST_CORNERS: u64 = 7
+
+/// Corners as they are drawn, from the smallest. What is round all the way has no number.
+priv fn draw_corners(item: library.Item, l: Look, mut v: ui.View<Msg>) {
+    let radii = corners_of(item.evidence.radii)
+    if radii.is_empty() { return }
+    section(mut v, "corners", "Corners", 9.0, l) { mut v =>
+        v.row("all", ui.Box { gap: 10.0 }) { mut v =>
+            for at in 0..radii.len() {
+                let full = radii[at] >= FULL_CORNER
+                v.col("corner$at", ui.Box { w: .Fixed(32.0) }) { mut v =>
+                    let clip = v.style(ui.Style { clip_children: true })
+                    let edge = v.style(ui.Style { border_w: 1.5, border: .Some(l.second), radius: std.num.min(radii[at].to_f32(), 40.0) })
+                    v.stack("clip", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style: clip }) { mut v => v.rect("shape", ui.Box { w: .Fixed(80.0), h: .Fixed(80.0), style: edge }) }
+                    v.spacer("gap", .Fill, .Fixed(4.0))
+                    v.text_box("size", if full { "Full" } else { "${radii[at]}" }, .Fill, .Fixed(16.0), words(mut v, 12.0, PLAIN, l.third))
+                }
+            }
+        }
+    }
+}
+
+const FULL_CORNER: i64 = 99
+
+fn corners_of(all: Vec<str>) -> Vec<i64> {
+    let found: Vec<i64> = []
+    for text in all {
+        let size = if text.contains("%") { if pixels(text) >= 50.0 { FULL_CORNER } else { 0 } } else { std.num.min(pixels(text).round().to_i64(), FULL_CORNER) }
+        if size > 0 && !found.contains(size) { found.push(size) }
+    }
+    found.sort_by { a, b => a.cmp(b) }
+    // The round one says the most, so it stays when there are too many.
+    while found.len() > MOST_CORNERS { let _ = try found.remove(found.len() - 2) }
+    found
+}
+
+/// A movement: what moves, its curve, and how long it takes.
+@derive(Eq, Show)
+pub struct Move { pub what: str, pub easing: str, pub shortest: f64, pub longest: f64 }
+
+const MOST_MOVES: u64 = 5
+
+/// What moves, once for each timing. The same animation at several speeds is one line.
+fn moves_of(all: Vec<library.Motion>) -> Vec<Move> {
+    let out: Vec<Move> = []
+    for m in all {
+        let what = m.what.replace("animation ", "")
+        if m.what.starts_with("animation ") && is_generated(what) { what = "animation" }
+        let long = seconds_of(m.duration)
+        let known = false
+        for old in mut out {
+            if old.easing == m.easing && (old.what == what || (old.shortest == long && old.longest == long)) {
+                known = true
+                if old.what == what && m.what.starts_with("animation ") {
+                    old.shortest = std.num.min(old.shortest, long)
+                    old.longest = std.num.max(old.longest, long)
+                }
+            }
+        }
+        if !known && long > 0.0 && !what.starts_with("--") { out.push(Move { what, easing: m.easing.clone(), shortest: long, longest: long }) }
+    }
+    out.truncate(MOST_MOVES)
+    out
+}
+
+/// A name that a tool made up, such as `x1xxuydj-B`. It has a letter right after a number.
+priv fn is_generated(name: str) -> bool {
+    let bytes: [u8] = name
+    for at in 0..bytes.len() { if at > 0 && bytes[at] >= 'a' && bytes[at] <= 'z' && bytes[at - 1] >= '0' && bytes[at - 1] <= '9' { return true } }
+    false
+}
+
+fn seconds_of(text: str) -> f64 { if text.ends_with("ms") { pixels(text) / 1000.0 } else { pixels(text) } }
+
+priv fn draw_motion(item: library.Item, l: Look, mut v: ui.View<Msg>) {
+    let moves = moves_of(item.evidence.motion)
+    if moves.is_empty() { return }
+    section(mut v, "motion", "Motion", 5.0, l) { mut v =>
+        for at in 0..moves.len() {
+            v.row("move$at", ui.Box { h: .Fixed(26.0), align: .Center, gap: 12.0 }) { mut v =>
+                draw_curve(mut v, moves[at].easing, l.second)
+                let long = if moves[at].shortest == moves[at].longest { "${short(moves[at].longest)} s" } else { "${short(moves[at].shortest)}–${short(moves[at].longest)} s" }
+                let wide = v.measure_text(long, sf(12.0, PLAIN)).ceil()
+                one_line(mut v, "what", moves[at].what, 13.0, PLAIN, FACTS - 32.0 - 24.0 - wide, 18.0, l.second)
+                v.text_box("long", long, .Fixed(wide), .Fixed(16.0), words_right(mut v, 12.0, PLAIN, l.third))
+            }
+        }
+    }
+}
+
+/// Up to two decimals, and none that say nothing.
+fn short(seconds: f64) -> str {
+    let hundredths = (seconds * 100.0).round().to_u64()
+    let (whole, rest) = (hundredths / 100, hundredths % 100)
+    if rest == 0 { "$whole" } else if rest % 10 == 0 { "$whole.${rest / 10}" } else if rest < 10 { "$whole.0$rest" } else { "$whole.$rest" }
+}
+
+/// The four numbers of an easing curve, or nothing for one with steps.
+fn curve_of(easing: str) -> Option<(f32, f32, f32, f32)> {
+    match easing {
+        "linear" => return .Some((0.0, 0.0, 1.0, 1.0))
+        "ease" => return .Some((0.25, 0.1, 0.25, 1.0))
+        "ease-in" => return .Some((0.42, 0.0, 1.0, 1.0))
+        "ease-out" => return .Some((0.0, 0.0, 0.58, 1.0))
+        "ease-in-out" => return .Some((0.42, 0.0, 0.58, 1.0))
+        _ => {}
+    }
+    if !easing.starts_with("cubic-bezier(") || !easing.ends_with(")") { return .None }
+    let inside = easing[13..easing.len() - 1].clone()
+    let numbers = [std.num.parse_f32(part.trim()) ?? 0.0 for part in inside.split(",")]
+    if numbers.len() == 4 { .Some((numbers[0], numbers[1], numbers[2], numbers[3])) } else { .None }
+}
+
+priv fn on_curve(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(1.0 + x * 30.0, 22.0 - y * 18.0) }
+
+/// The curve in a box of 32 by 18, from bottom left to top right. It may go a little over.
+priv fn draw_curve(mut v: ui.View<Msg>, easing: str, ink: ui.Color) {
+    let curve = curve_of(easing)
+    v.canvas("curve", ui.Size { w: 32.0, h: 26.0 }, { mut g, _t =>
+        let line = ui.canvas.StrokeStyle { width: 1.5, ink }
+        if curve is .Some((a, b, c, d)) { g.cubic_bezier(on_curve(0.0, 0.0), on_curve(a, b), on_curve(c, d), on_curve(1.0, 1.0), line) } else {
+            g.line(on_curve(0.0, 0.0), on_curve(1.0, 0.0), line)
+            g.line(on_curve(1.0, 0.0), on_curve(1.0, 1.0), line)
+        }
+    })
+    v.decorative()
+}

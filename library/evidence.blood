@@ -1,0 +1,77 @@
+namespace library
+
+/// What a capture learned about an item. Images only have a palette; the rest comes from pages.
+@derive(std.Json, Eq, Show, Default)
+pub struct Evidence {
+    pub title: str = ""
+    pub summary: str = ""
+    /// Colours by share of the pixels, largest first.
+    pub palette: Vec<Swatch> = []
+    /// Font families by share of the visible text, largest first.
+    pub fonts: Vec<FontUse> = []
+    pub font_sizes: Vec<str> = []
+    pub radii: Vec<str> = []
+    pub shadows: Vec<str> = []
+    pub motion: Vec<Motion> = []
+    /// `@keyframes` rules and running Web Animations, as text.
+    pub keyframes: Vec<str> = []
+    /// Custom properties from `:root`, as `--name: value`.
+    pub variables: Vec<str> = []
+    pub text: str = ""
+    /// Number of `shot-<n>.jpg` files in the item's folder.
+    pub shots: u64 = 0
+    /// What the link turned out to be: `page`, `post`, `video`, `canvas` or `image`. Empty for older captures.
+    pub form: str = ""
+    /// Who made it, when the source says so.
+    pub author: str = ""
+    /// A small picture of who made it, as a file in the item's folder: the author of a post, or the icon of a site.
+    /// Nothing if there is none, and in captures from before 0.2.
+    pub face: str = ""
+    /// The files worth looking at, the most telling first. Older captures have none, only `shots`.
+    pub media: Vec<Media> = []
+}
+
+/// One file in the item's folder.
+@derive(std.Json, Eq, Show)
+pub struct Media {
+    /// Its name in the folder, such as `media-0.mp4`.
+    pub file: str
+    /// `image` or `video`.
+    pub kind: str
+    /// A still to show for it, also in the folder. The file itself for an image, unless that is a GIF that moves.
+    pub still: str
+    /// What it shows, in the source's words, or nothing.
+    pub caption: str = ""
+    pub width: u32 = 0
+    pub height: u32 = 0
+    /// Length of a video.
+    pub seconds: f64 = 0.0
+    /// When in its video a still or a key frame is shown, in seconds.
+    pub at: f64 = 0.0
+    /// The video this is a key frame of, as the name of its file.
+    pub frame_of: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Swatch {
+    pub hex: str
+    pub percent: f64
+}
+
+@derive(std.Json, Eq, Show)
+pub struct FontUse {
+    pub family: str
+    pub weights: Vec<str>
+    pub percent: f64
+}
+
+/// One distinct CSS transition or animation timing.
+@derive(std.Json, Eq, Show)
+pub struct Motion {
+    /// The transitioned property, or `animation <name>`.
+    pub what: str
+    pub duration: str
+    pub easing: str
+    /// How many elements use it.
+    pub uses: u64
+}

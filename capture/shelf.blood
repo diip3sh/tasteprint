@@ -1,0 +1,200 @@
+namespace capture
+
+/// Pictures of a work are stored at most this large. Enough to study, and a few hundred kilobytes each.
+const PICTURE_WIDTH: u32 = 2048
+const PICTURE_HEIGHT: u32 = 6000
+const MAX_SHOTS: u64 = 6
+/// The most pictures and videos taken from one post or project.
+const MAX_ASSETS: u64 = 8
+
+/// A picture or video a site offers, before it is downloaded.
+@derive(Eq, Show, Default, std.Json)
+priv struct Asset {
+    /// Where to get it, the best first. The next is tried when one fails.
+    pub links: Vec<str> = []
+    pub is_video: bool = false
+    /// Pictures that can stand in for a video, the best first.
+    pub stills: Vec<str> = []
+    pub caption: str = ""
+    pub seconds: f64 = 0.0
+}
+
+/// One entry of `Evidence.media`, with its picture at the size of a shot.
+priv struct Kept { media: library.Media, picture: image.Image, ours: bool = false }
+
+/// What a capture of a single work has stored so far.
+pub struct Shelf {
+    out: str
+    /// The saved link.
+    from_: str
+    kept: Vec<Kept> = []
+    files: u64 = 0
+}
+
+priv fn Shelf.next_file(mut s: Shelf, ending: str) -> str {
+    let name = "media-${s.files}.$ending"
+    s.files += 1
+    name
+}
+
+/// Stores a picture. `ours` marks one that Magpie drew, whose colours say nothing about the work.
+pub fn Shelf.keep(mut s: Shelf, picture: image.Image, caption: str, ours: bool)
+    needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
+    let stored = within(flat(picture)?, PICTURE_WIDTH, PICTURE_HEIGHT)?
+    let file = s.next_file("jpg")
+    std.sys.Fs.write("${s.out}/$file", image.jpeg_encode(stored, 90)?)?
+    let media = library.Media {
+        file: file.clone(), kind: "image", still: file, caption: caption.clone(), width: stored.w, height: stored.h
+    }
+    s.kept.push(Kept { media, picture: within(stored, SHOT_WIDTH, PICTURE_HEIGHT)?, ours })
+}
+
+/// Downloads an asset and stores it. `false` if none of its links worked.
+pub fn Shelf.collect(mut s: Shelf, asset: Asset) -> bool needs { Page } fails { image.Error, std.sys.IoError } {
+    if asset.is_video && !keeps_its_videos(s.from_) {
+        for link in asset.links { if s.film(link, asset)? { return true } }
+    }
+    let pictures = if asset.is_video { asset.stills.clone() } else { asset.links.clone() }
+    for link in pictures {
+        if s.download(link) is .Some(picture) {
+            s.keep(picture, asset.caption, false)?
+            // Moving pictures lose the point as a still, so their file is kept as it is.
+            let raw = "${s.out}/download"
+            if (try moves(std.sys.Fs.read(raw)?)).ok() ?? false {
+                let file = s.next_file("gif")
+                std.sys.Fs.rename(raw, "${s.out}/$file")?
+                s.kept[s.kept.len() - 1].media.file = file
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Downloads a picture into `download`, and reads it.
+pub fn Shelf.download(s: Shelf, link: str) -> Option<image.Image> needs { Page } {
+    let raw = "${s.out}/download"
+    if !may_fetch(link, s.from_) || !fetch(link, raw, PICTURE_BYTES, PICTURE_MS) { return .None }
+    (try read_picture(raw, s.out)).ok()
+}
+
+/// Blood reads the common formats. macOS reads the rest, such as AVIF.
+priv fn read_picture(path: str, out: str) -> image.Image needs { Page } fails { Problem, image.Error, std.sys.IoError } {
+    if (try image.decode(std.sys.Fs.read(path)?, image.Caps {})).ok() is .Some(picture) { return picture.clone() }
+    let .Some(data) = Web.read(Web.data_class(), ns(path)) else { fail .Because("the picture could not be read") }
+    let .Some(bitmap) = Web.bitmap(Web.bitmap_class(), data) else { fail .Because("the picture could not be read") }
+    pixels_of(bitmap, out)?
+}
+
+/// Is this a GIF with more than one frame?
+priv fn moves(bytes: [u8]) -> bool fails { image.Error } {
+    if !bytes.starts_with(b"GIF8") { return false }
+    let reader = image.gif_open(bytes, image.Caps {})?
+    for _ in 0..2 { if image.gif_next(bytes, mut reader)? is .None { return false } }
+    true
+}
+
+/// Stores a video with a still and the frames that tell what happens in it.
+priv fn Shelf.film(mut s: Shelf, link: str, asset: Asset) -> bool
+    needs { Page } fails { image.Error, std.sys.IoError } {
+    // What follows a download takes a few seconds more.
+    if left_ms() < 15_000 || !may_fetch(link, s.from_) { return false }
+    let raw = "${s.out}/download"
+    if !fetch(link, raw, VIDEO_BYTES, VIDEO_MS) { return false }
+    let .Some(ending) = video_ending(std.sys.Fs.read(raw)?) else { return false }
+    let file = s.next_file(ending)
+    std.sys.Fs.rename(raw, "${s.out}/$file")?
+    let (frames, length) = watch("${s.out}/$file", s.out)
+    let seconds = if length > 0.0 { length } else { asset.seconds }
+    if frames.is_empty() {
+        // macOS cannot play it, so the still has to come from the site.
+        for still in asset.stills {
+            if s.download(still) is .Some(picture) {
+                s.keep(picture, asset.caption, false)?
+                s.is_film(file, picture.w, picture.h, seconds, 0.0)
+                return true
+            }
+        }
+        return false
+    }
+    let still = clearest(frames)?
+    s.keep(frames[still].picture, asset.caption, false)?
+    s.is_film(file, frames[still].picture.w, frames[still].picture.h, seconds, frames[still].at)
+    for other in telling(frames, still)? {
+        s.keep(frames[other].picture, "", false)?
+        let last = s.kept.len() - 1
+        s.kept[last].media.at = frames[other].at
+        s.kept[last].media.frame_of = file.clone()
+    }
+    true
+}
+
+/// Turns the picture kept last into the still of a video.
+priv fn Shelf.is_film(mut s: Shelf, file: str, width: u32, height: u32, seconds: f64, at: f64) {
+    let last = s.kept.len() - 1
+    let still = s.kept[last].media.clone()
+    s.kept[last].media = library.Media { file: file.clone(), kind: "video", width, height, seconds, at, ..still }
+}
+
+priv fn video_ending(bytes: [u8]) -> Option<str> {
+    if bytes.starts_with(b"\x1a\x45\xdf\xa3") { return .Some("webm") }
+    if bytes.len() < 12 || !bytes[4..8].eq(b"ftyp") { return .None }
+    .Some(if bytes[8..12].eq(b"qt  ") { "mov" } else { "mp4" })
+}
+
+/// Is the picture kept last the same as an earlier one? Sites show one picture in several sizes.
+pub fn Shelf.repeats(s: Shelf) -> bool fails { image.Error } {
+    let last = s.kept.len() - 1
+    if s.kept[last].media.kind != "image" { return false }
+    for at in 0..last {
+        if s.kept[last].media.kind == "image" && difference(s.kept[at].picture, s.kept[last].picture)? < TWIN { return true }
+    }
+    false
+}
+
+/// Moves the entry kept last to `to`.
+pub fn Shelf.promote(mut s: Shelf, to: u64) {
+    if to >= s.kept.len() { return }
+    let at = s.kept.len() - 1
+    while at > to {
+        s.kept.swap(at, at - 1)
+        at -= 1
+    }
+}
+
+/// Writes the shots, which are the stored pictures in the same order at the size older parts of Magpie expect, and
+/// adds everything the shelf knows to `evidence`.
+pub fn Shelf.close(s: Shelf, move evidence: library.Evidence) -> library.Evidence
+    needs { std.sys.Fs } fails { Problem, image.Error, std.sys.IoError } {
+    if s.kept.is_empty() { fail .Because("there was nothing to store") }
+    let palette = Palette.empty()
+    let coloured = false
+    let shots: u64 = 0
+    for kept in s.kept {
+        if shots < MAX_SHOTS {
+            save_shot(kept.picture, s.out, shots)?
+            shots += 1
+        }
+        if !kept.ours {
+            palette.add(kept.picture)?
+            coloured = true
+        }
+    }
+    library.Evidence {
+        palette: if coloured { palette.swatches() } else { [] }
+        shots
+        media: [kept.media.clone() for kept in s.kept]
+        ..evidence
+    }
+}
+
+priv fn within(picture: image.Image, most_w: u32, most_h: u32) -> image.Image fails { image.Error } {
+    let w = std.num.min(picture.w, most_w)
+    let h = scale(picture.h, w, picture.w)
+    if h > most_h {
+        h = most_h
+        w = scale(picture.w, h, picture.h)
+    }
+    if w == picture.w { return picture.clone() }
+    image.resample(picture, w, h, .Bicubic)?
+}

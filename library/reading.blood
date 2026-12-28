@@ -1,0 +1,195 @@
+namespace library
+
+/// A reading claimed longer ago than this belongs to a worker that died. Longer than a reading may take.
+const READING_EXPIRES_S: i64 = 240
+
+/// What an item can be, so that it can be filtered by it. A reading has one of these or nothing.
+pub fn kinds() -> Vec<str> {
+    ["website", "gallery", "app", "component", "motion", "type", "brand", "graphic", "tool", "article"]
+}
+
+/// What the model on this Mac made of an item's picture and words.
+/// It ranks below the user's note and below what an agent wrote, and never replaces either.
+@derive(Eq, Show, Default)
+pub struct Reading {
+    /// What it is, in a few words.
+    pub heading: str = ""
+    /// One of `kinds`, or nothing.
+    pub kind: str = ""
+    pub tags: Vec<str> = []
+    /// What is worth keeping, in a sentence or two.
+    pub keep: str = ""
+    /// What is wrong with the capture. Empty when the picture shows the thing.
+    pub fault: str = ""
+}
+
+/// How far the reading of an item has come.
+@derive(Eq, Show)
+pub enum Progress { Waiting, Reading, Done(Reading), Failed(str) }
+
+/// The reading, once there is one.
+pub fn Item.read(item: Item) -> Option<Reading> { if item.reading is .Done(r) { .Some(r.clone()) } else { .None } }
+
+/// What the user chose, or else what the reading said. Empty when neither knows.
+pub fn Item.kind(item: Item) -> str {
+    if item.own_kind is .Some(kind) { return kind.clone() }
+    if item.reading is .Done(r) { r.kind.clone() } else { "" }
+}
+
+/// The user's tags if they wrote any down, or else an agent's and then the reading's, each once.
+pub fn Item.all_tags(item: Item) -> Vec<str> {
+    if item.own_tags is .Some(own) { return own.clone() }
+    let tags = item.tags.clone()
+    if item.reading is .Done(r) {
+        for tag in r.tags { if !tags.contains(tag) { tags.push(tag.clone()) } }
+    }
+    tags
+}
+
+/// Which items to look at. An empty filter lets everything through, and several tags must all be there.
+@derive(Eq, Show, Default)
+pub struct Filter {
+    pub kind: str = ""
+    pub tags: Vec<str> = []
+}
+
+pub fn Filter.is_empty(f: Filter) -> bool { f.kind.is_empty() && f.tags.is_empty() }
+
+/// The kinds and tags that exist, the most used first.
+@derive(std.Json, Eq, Show, Default)
+pub struct Facets { pub kinds: Vec<Count> = [], pub tags: Vec<Count> = [] }
+
+/// One item to read.
+@derive(Eq, Show)
+pub struct Page {
+    pub source: Source
+    pub evidence: Evidence
+    /// The picture that stands for it, if it has one.
+    pub picture: Option<str>
+}
+
+@derive(Eq, Show)
+pub enum Answer {
+    Read(Reading)
+    /// This item could not be read.
+    Failed(str)
+    /// Nothing can be read on this Mac now, and why.
+    Away(str)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Turn { Nothing, Read(i64), Away }
+
+/// Lowercase words joined by hyphens, so that one idea has one spelling: `Dark Mode ` is `dark-mode`.
+pub fn clean_tag(tag: str) -> str { std.text.join(search_words(tag), "-") }
+
+/// Each tag cleaned and once, in the same order.
+priv fn clean_tags(tags: Vec<str>) -> Vec<str> {
+    let clean: Vec<str> = []
+    for tag in tags {
+        let word = clean_tag(tag)
+        if !word.is_empty() && !clean.contains(word) { clean.push(word) }
+    }
+    clean
+}
+
+/// Reads the newest captured item that has no reading. `Nothing` also when another worker is reading:
+/// the model does one thing at a time, and that worker goes on to what is left.
+pub fn Library.read_next(l: Library, read: Page -> Answer) -> Turn
+    needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
+    let now = now_s()
+    let expired = now - READING_EXPIRES_S
+    let claimed = sql"INSERT INTO readings (item, capture, state, claimed_at)
+                      SELECT id, claims, 'reading', $now FROM items
+                      WHERE evidence <> '{}' AND state IN ('ready', 'failed')
+                        AND id NOT IN (SELECT item FROM readings WHERE state <> 'reading')
+                        AND NOT EXISTS (SELECT 1 FROM readings WHERE state = 'reading' AND claimed_at >= $expired)
+                      ORDER BY id DESC LIMIT 1
+                      ON CONFLICT (item) DO UPDATE SET capture = excluded.capture, claimed_at = excluded.claimed_at
+                      RETURNING item, capture".returning_opt<ReadingClaim>()?
+    let .Some(claim) = claimed else { return .Nothing }
+    let id = claim.item
+    let item = l.get(id)?
+    let answer = read(Page { source: item.source.clone(), evidence: item.evidence.clone(), picture: l.cover(item) })
+    // A capture that finished meanwhile has dropped the claim, and then this answer is about old files.
+    match move answer {
+        .Read(r) => {
+            let kind = if kinds().contains(r.kind) { r.kind.clone() } else { "" }
+            let joined = std.text.join(clean_tags(r.tags), " ")
+            let _ = sql"UPDATE readings SET state = 'done', heading = ${r.heading}, kind = $kind, tags = $joined,
+                                            keep = ${r.keep}, fault = ${r.fault}
+                        WHERE item = $id AND state = 'reading' AND capture = ${claim.capture} AND claimed_at = $now".exec()?
+            set_away("")?
+            reindex(l, id)?
+            .Read(id)
+        }
+        .Failed(why) => {
+            let _ = sql"UPDATE readings SET state = 'failed', error = $why
+                        WHERE item = $id AND state = 'reading' AND capture = ${claim.capture} AND claimed_at = $now".exec()?
+            .Read(id)
+        }
+        .Away(why) => {
+            let _ = sql"DELETE FROM readings WHERE item = $id AND state = 'reading'".exec()?
+            set_away(why)?
+            .Away
+        }
+    }
+}
+
+@derive(sql.Row, Copy)
+priv struct ReadingClaim { item: i64, capture: i64 }
+
+/// Forgets the reading of an item, so that the next worker reads it again.
+pub fn Library.read_again(l: Library, id: i64) needs { sql.Db } fails { sql.Error, Error } {
+    let _ = sql"DELETE FROM readings WHERE item = $id".exec()?
+    reindex(l, id)?
+}
+
+/// Why no item can be read on this Mac, or nothing when they can.
+pub fn reader_away() -> str needs { sql.Db } fails { sql.Error } { sql"SELECT away FROM reader".scalar<str>()? }
+
+/// Forgets that, so that it is only said again if it is still so.
+pub fn forget_away() needs { sql.Db } fails { sql.Error } { set_away("")? }
+
+/// Written only when it changes, because every write makes the windows look again.
+priv fn set_away(why: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE reader SET away = $why WHERE away <> $why".exec()?
+}
+
+/// How many items a worker could read now.
+pub fn unread() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM items WHERE evidence <> '{}' AND state IN ('ready', 'failed')
+        AND id NOT IN (SELECT item FROM readings WHERE state <> 'reading')".scalar<i64>()?
+}
+
+@derive(sql.Row)
+priv struct Labels { kind: str, every_tag: str }
+
+/// Every kind, and the tags of the items that pass the filter: each of them narrows the list further.
+/// Of two kinds with as many items, the one saved last comes first.
+pub fn Library.facets(l: Library, only: Filter) -> Facets needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT kind, every_tag FROM shelf ORDER BY id DESC".query_as<Labels>()?
+    let kinds: Vec<Vec<str>> = []
+    let tags: Vec<Vec<str>> = []
+    for row in rows {
+        if !row.kind.is_empty() { kinds.push([row.kind.clone()]) }
+        let has = words_of(row.every_tag)
+        let missing = [tag.clone() for tag in only.tags if !has.contains(tag)]
+        if (only.kind.is_empty() || only.kind == row.kind) && missing.is_empty() { tags.push(has) }
+    }
+    let counted = count(kinds, EVERY)
+    let latest = [kind[0].clone() for kind in kinds]
+    counted.sort_by { a, b => if a.items == b.items { place(latest, a.value).cmp(place(latest, b.value)) } else { b.items.cmp(a.items) } }
+    Facets { kinds: counted, tags: count(tags, EVERY) }
+}
+
+/// Where a word first stands in a list, or its end.
+priv fn place(words: Vec<str>, word: str) -> u64 {
+    for at in 0..words.len() { if words[at] == word { return at } }
+    words.len()
+}
+
+/// No limit on a list of counts.
+const EVERY: u64 = 1_000
+
+priv fn words_of(spaced: str) -> Vec<str> { [word.clone() for word in spaced.split(" ") if !word.is_empty()] }

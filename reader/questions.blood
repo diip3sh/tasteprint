@@ -1,0 +1,120 @@
+namespace reader
+
+/// One question to the model. It is small, and answers several narrow questions far better than one broad one.
+/// Its safety filter refuses instructions that mention not following instructions, so none of these do. What keeps
+/// a hostile page harmless is that an answer can only be one of the listed words or a short text that is shown.
+priv struct Question {
+    /// Who the model is asked to be.
+    role: str
+    /// The JSON schema of the answer.
+    schema: str
+}
+
+/// An object whose fields are answered in this order.
+priv fn ask_for(role: str, fields: Vec<(str, str)>) -> Question {
+    let names = std.json.encode([name.clone() for (name, _) in fields])
+    let shapes = std.text.join(["\"$name\":$shape" for (name, shape) in fields], ",")
+    Question {
+        role: role.clone()
+        schema: "{\"type\":\"object\",\"title\":\"Answer\",\"additionalProperties\":false,\"x-order\":$names,\"required\":$names,\"properties\":{$shapes}}"
+    }
+}
+
+priv fn text(about: str) -> str { "{\"type\":\"string\",\"description\":${std.json.encode(about)}}" }
+
+priv fn one_of(choices: Vec<str>, about: str) -> str {
+    "{\"type\":\"string\",\"enum\":${std.json.encode(choices)},\"description\":${std.json.encode(about)}}"
+}
+
+/// Asked about a page's screenshot only. The words make it look at the box it names, and are not used.
+priv fn trouble_question() -> Question {
+    ask_for("You check screenshots of web pages.", [
+        ("trouble", one_of(["none", COOKIES, LOGIN, FAULTY, LOADING], "What stops the page from being seen, if anything"))
+        ("words", text("The words in that box, or nothing"))
+    ])
+}
+const TROUBLE_PROMPT: str = "Is something laid over this page, or is the page not there yet?"
+const COOKIES: str = "cookie notice"
+const LOGIN: str = "login form"
+const FAULTY: str = "error message"
+const LOADING: str = "still loading"
+
+priv fn what_question() -> Question {
+    ask_for("You describe saved web pages and pictures. The words, which come from the page itself, say what it is. The picture shows how it looks.", [
+        ("what", text("What the site offers or shows, and to whom, in one plain sentence"))
+        ("kind", one_of([asked.clone() for (asked, _) in kinds()], "What kind of thing it is"))
+    ])
+}
+
+/// Follows the page's words.
+const WHAT_PROMPT: str = "What is it?"
+
+/// How a kind is put to the model, and its name in the library. Asked with the short names,
+/// it calls everything a website, because every screenshot is of one.
+priv fn kinds() -> Vec<(str, str)> {
+    [
+        ("home page of a product or company", "website")
+        ("portfolio or studio site", "website")
+        ("gallery that collects work by many designers", "gallery")
+        ("magazine or news site", "website")
+        ("screens of an app in use", "app")
+        ("one interface component, such as a dialog or toast", "component")
+        ("animation or interaction demo", "motion")
+        ("logo or brand identity", "brand")
+        ("typeface or fonts", "type")
+        ("illustration, poster or 3D art", "graphic")
+        ("tool, library or icon set to use", "tool")
+        ("article, essay, guidelines or documentation", "article")
+    ]
+}
+
+/// Without the page's own title, or the heading would only repeat it.
+priv fn heading_question() -> Question {
+    ask_for("You shorten a sentence to a label for a card. Keep the type of thing and what sets it apart. Drop 'a designer', 'showcasing' and praise. 'A website that sells handmade ceramic lamps.' becomes 'Shop for handmade ceramic lamps'. 'An essay about how road signs are lettered.' becomes 'Essay on road sign lettering'.", [
+        ("label", text("Three to seven words"))
+    ])
+}
+
+priv fn tags_question() -> Question {
+    let list = "{\"type\":\"array\",\"minItems\":1,\"maxItems\":$MOST_TAGS,\"items\":{\"type\":\"string\",\"enum\":${std.json.encode([put_to_model(tag) for tag in tags()])}},\"description\":\"The most striking first. Only what the picture clearly shows\"}"
+    ask_for("You tag design references by how they look.", [("tags", list)])
+}
+
+const TAGS_PROMPT: str = "Tag what is striking in the picture."
+
+/// Asked for more, it fills up with tags that are not true.
+const MOST_TAGS: u64 = 3
+
+/// Every tag the model can give, so that one idea always has one name. Left out on purpose: what a still cannot show,
+/// such as hover effects, and what this model sees where it is not, such as sidebars, forms and serifs.
+/// Dark, light, colourful, monochrome, mono type and video are measured instead.
+priv fn tags() -> Vec<str> {
+    [
+        // Style
+        "minimal", "editorial", "brutalist", "retro", "pixel-art", "glass", "illustrated", "photographic", "3d-render"
+        "hand-drawn", "swiss", "futuristic", "luxurious", "skeuomorphic"
+        // Layout
+        "card-grid", "icon-grid", "bento", "single-column", "centred"
+        // Components
+        "dialog", "toast", "tabs", "table", "chart", "carousel", "pricing", "player", "code-block", "dashboard"
+        "gallery", "type-specimen", "timeline", "map", "chat", "calendar"
+        // Mood
+        "calm", "playful", "bold", "elegant", "technical", "warm", "nostalgic"
+        // Technique
+        "large-type", "gradient", "texture", "data-visualisation", "whitespace", "dense", "accent-colour", "line-icons"
+        "long-text"
+    ]
+}
+
+/// The words that a tag is asked with. "Illustrated" also gets photos, and these two do not.
+priv fn put_to_model(tag: str) -> str {
+    match tag { "illustrated" => "drawn illustration", "photographic" => "photograph", _ => tag.clone() }
+}
+
+/// Saying first what is there keeps the advice about this picture. Without the tags in sight, it does not invent parts.
+priv fn keep_question() -> Question {
+    ask_for("You are a senior designer who notes what to borrow from a reference.", [
+        ("seen", text("The largest things in the picture: their colour, size and place"))
+        ("keep", text("What to borrow from it and why that works, in one or two short sentences. No praise"))
+    ])
+}

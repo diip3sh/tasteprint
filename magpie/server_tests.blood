@@ -1,0 +1,39 @@
+namespace magpie
+
+test "an agent is told which pictures belong to one video" {
+    let shelf = library.Library { root: "/library" }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: library.migrations()) } {
+        let id = shelf.add_link("example.com/post", "")?.id()
+        let _ = shelf.run_next({ job =>
+            for name in ["media-0.mp4", "media-1.jpg", "media-2.jpg", "shot-0.jpg", "shot-1.jpg"] {
+                let _ = try std.sys.Fs.write("${job.out}/$name", b"x")
+            }
+            .Ok(library.Evidence { form: "post", shots: 2, media: [
+                library.Media { file: "media-0.mp4", kind: "video", still: "media-1.jpg", caption: "Every icon", seconds: 15.0, at: 4.375 }
+                library.Media { file: "media-2.jpg", kind: "image", still: "media-2.jpg", at: 8.1, frame_of: "media-0.mp4" }
+            ] })
+        })?
+        let item = shelf.get(id)?
+        let (pictures, others) = files(shelf, item)
+        assert [file.about.clone() for file in pictures] == ["Still of media-0.mp4 at 4.4 s. Caption: Every icon", "Key frame of media-0.mp4 at 8.1 s"]
+        assert [file.path.clone() for file in pictures] == shelf.pictures(item)
+        assert others == [File { path: shelf.file(id, "media-0.mp4"), about: "Video, 15 s long. Caption: Every icon" }]
+        // Two pictures, each after the line that says what it is. The video is only listed.
+        assert detail(shelf, item).content.len() == 5
+    }
+}
+
+test "an agent sees the user's kind and tags in place of the model's" {
+    let shelf = library.Library { root: "/library" }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: library.migrations()) } {
+        let id = shelf.add_link("example.com/a", "")?.id()
+        let _ = shelf.run_next({ _ => .Ok(library.Evidence { title: "A" }) })?
+        let _ = shelf.read_next({ _ => .Read(library.Reading { heading: "Icons", kind: "tool", tags: ["dark"] }) })?
+        let before = card(shelf.get(id)?)
+        assert before.kind == "tool" && before.auto_tags == ["dark"] && before.tags_from == ""
+        shelf.set_kind(id, "brand")?
+        shelf.set_tags(id, ["zine"])?
+        let after = card(shelf.get(id)?)
+        assert after.kind == "brand" && after.tags == ["zine"] && after.tags_from == "user" && after.auto_tags.is_empty()
+    }
+}

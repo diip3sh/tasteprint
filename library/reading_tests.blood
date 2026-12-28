@@ -1,0 +1,272 @@
+namespace library
+
+/// Saves a link whose capture has this title.
+priv fn capture(link: str, title: str) -> i64
+    needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError, Error } {
+    let id = shelf().add_link(link, "")?.id()
+    let _ = shelf().run_next({ _ => .Ok(Evidence { title: title.clone(), text: "words" }) })?
+    id
+}
+
+priv fn icons() -> Reading {
+    Reading { heading: "Icon library with MCP server", kind: "tool", tags: ["Line Icons", "dark", "line-icons "], keep: "One stroke width.", fault: "" }
+}
+
+test "a captured item is read once, newest first, and the heading becomes its title" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let waiting = shelf().add_link("example.com/waiting", "")?.id()
+        assert shelf().read_next({ _ => .Read(icons()) })? == .Nothing
+        shelf().delete(waiting)?
+        let first = capture("example.com/a", "Someone on X")?
+        let second = capture("example.com/b", "Another")?
+        assert unread()? == 2
+        assert shelf().read_next({ page => .Read(Reading { heading: "About ${page.evidence.title}" }) })? == .Read(second)
+        assert shelf().read_next({ _ => .Read(icons()) })? == .Read(first)
+        assert shelf().read_next({ _ => .Read(icons()) })? == .Nothing
+        let item = shelf().get(first)?
+        assert item.title() == "Icon library with MCP server"
+        assert item.evidence.title == "Someone on X"
+        assert item.all_tags() == ["line-icons", "dark"]
+        assert shelf().get(second)?.title() == "About Another"
+    }
+}
+
+test "a reading never touches the note, or an agent's tags and description" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = capture("example.com/a", "A")?
+        shelf().set_note(id, "mine")?
+        shelf().annotate(id, ["icons", "dark"], "theirs")?
+        let _ = shelf().read_next({ _ => .Read(icons()) })?
+        let item = shelf().get(id)?
+        assert item.note == "mine"
+        assert item.description == "theirs"
+        assert item.tags == ["dark", "icons"]
+        assert item.all_tags() == ["dark", "icons", "line-icons"]
+        // And the other way round.
+        shelf().annotate(id, [], "")?
+        assert shelf().get(id)?.read() == .Some(Reading { tags: ["line-icons", "dark"], ..icons() })
+    }
+}
+
+test "what the model says is checked, not believed" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = capture("example.com/a", "A")?
+        let _ = shelf().read_next({ _ => .Read(Reading { heading: "", kind: "malware", tags: ["'; DROP TABLE items", "", "  "] }) })?
+        let item = shelf().get(id)?
+        assert item.title() == "A"
+        assert (item.read() ?? icons()).kind == ""
+        assert item.all_tags() == ["drop-table-items"]
+    }
+}
+
+test "a new capture is read again, and an answer about the old one is dropped" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = capture("example.com/a", "Old")?
+        let _ = shelf().read_next({ _ =>
+            // The page is captured again while the model still looks at the old picture.
+            let _: Option<()> = try shelf().retry(id)
+            let _: Option<Ran> = try shelf().run_next({ _ => .Ok(Evidence { title: "New" }) })
+            .Read(icons())
+        })?
+        assert shelf().get(id)?.reading == .Waiting
+        assert shelf().get(id)?.title() == "New"
+        assert shelf().read_next({ page => .Read(Reading { heading: page.evidence.title.clone() }) })? == .Read(id)
+        assert shelf().get(id)?.title() == "New"
+        // A capture that fails keeps the files, so it keeps the reading too.
+        shelf().retry(id)?
+        let _ = shelf().run_next({ _ => .Err("offline") })?
+        assert shelf().get(id)?.reading is .Done(_)
+        assert shelf().read_next({ _ => .Read(icons()) })? == .Nothing
+    }
+}
+
+test "one item is read at a time, and a dead worker's claim is taken over" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let first = capture("example.com/a", "A")?
+        let second = capture("example.com/b", "B")?
+        let ran = shelf().read_next({ _ =>
+            let seen = shelf().read_next({ _ => .Read(icons()) }) ?? .Away
+            let _ = sql"UPDATE readings SET claimed_at = 0".exec() ?? 0
+            let taken = shelf().read_next({ _ => .Read(icons()) }) ?? .Away
+            if seen == .Nothing && taken == .Read(second) { .Read(Reading { heading: "Too late" }) } else { .Failed("claims are broken") }
+        })?
+        assert ran == .Read(second)
+        assert shelf().get(second)?.title() == "Icon library with MCP server"
+        assert shelf().get(first)?.reading == .Waiting
+    }
+}
+
+test "a Mac that cannot read says so in one place, and the items keep waiting" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = capture("example.com/a", "A")?
+        assert shelf().read_next({ _ => .Away("Apple Intelligence is off") })? == .Away
+        assert reader_away()? == "Apple Intelligence is off"
+        assert shelf().get(id)?.reading == .Waiting
+        assert shelf().get(id)?.state == .Ready
+        // Trying again with the same result is no change.
+        let _ = shelf().read_next({ _ => .Failed("the picture is damaged") })?
+        assert shelf().get(id)?.reading == .Failed("the picture is damaged")
+        shelf().read_again(id)?
+        let _ = shelf().read_next({ _ => .Read(icons()) })?
+        assert reader_away()? == ""
+    }
+}
+
+fn ids_of(only: Filter) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    [item.id for item in shelf().search("", 10, only)?]
+}
+
+test "kinds and tags filter, and are counted" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let tool = capture("example.com/a", "A")?
+        let _ = shelf().read_next({ _ => .Read(icons()) })?
+        let site = capture("example.com/b", "B")?
+        let _ = shelf().read_next({ _ => .Read(Reading { kind: "website", tags: ["dark", "large-type"] }) })?
+        shelf().annotate(site, ["calm"], "")?
+        assert ids_of(Filter { kind: "tool" })? == [tool]
+        assert ids_of(Filter { tags: ["dark"] })? == [site, tool]
+        assert ids_of(Filter { tags: ["Dark", "calm"] })? == [site]
+        assert ids_of(Filter { kind: "tool", tags: ["calm"] })?.is_empty()
+        assert ids_of(Filter { tags: ["line"] })?.is_empty()
+        assert shelf().search("icons", 10, Filter { kind: "website" })?.is_empty()
+        let all = shelf().facets(Filter {})?
+        // As many of each, so the one saved last comes first.
+        assert all.kinds == [Count { value: "website", items: 1 }, Count { value: "tool", items: 1 }]
+        assert all.tags[0] == Count { value: "dark", items: 2 }
+        let narrowed = shelf().facets(Filter { kind: "tool" })?
+        assert [tag.value.clone() for tag in narrowed.tags] == ["dark", "line-icons"]
+        assert narrowed.kinds == all.kinds
+        assert shelf().profile()?.kinds == all.kinds
+    }
+}
+
+test "search ranks the note, then an agent's words, then the heading and tags, then the page" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let noted = capture("example.com/1", "x")?
+        shelf().set_note(noted, "love these icons")?
+        let agent = capture("example.com/2", "x")?
+        shelf().annotate(agent, ["icon"], "")?
+        let read = capture("example.com/3", "x")?
+        let tagged = capture("example.com/4", "x")?
+        let titled = capture("example.com/icons", "Icons, icons")?
+        let _ = shelf().read_next({ _ => .Read(Reading { heading: "x" }) })?
+        let _ = shelf().read_next({ _ => .Read(Reading { heading: "x", tags: ["line-icons"] }) })?
+        let _ = shelf().read_next({ _ => .Read(icons()) })?
+        let smart = capture("example.com/6", "Iconic")?
+        assert [item.id for item in shelf().search("icons", 10)?] == [noted, agent, read, titled, tagged, smart]
+    }
+}
+
+test "a kind and tags the user sets win, and stay through reading and capturing again" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = capture("example.com/a", "A")?
+        // Also before there is a reading.
+        shelf().set_kind(id, "brand")?
+        assert shelf().get(id)?.kind() == "brand"
+        let _ = shelf().read_next({ _ => .Read(icons()) })?
+        shelf().annotate(id, ["theirs"], "")?
+        assert shelf().get(id)?.kind() == "brand"
+        assert shelf().get(id)?.all_tags() == ["theirs", "line-icons", "dark"]
+        let before = revision()?
+        shelf().set_tags(id, ["Zine Cover", "calm", "calm", " "])?
+        assert revision()? > before
+        for _ in 0..2 {
+            let item = shelf().get(id)?
+            assert item.kind() == "brand"
+            assert item.all_tags() == ["zine-cover", "calm"]
+            assert ids_of(Filter { kind: "brand", tags: ["zine-cover"] })? == [id]
+            assert ids_of(Filter { kind: "tool" })?.is_empty()
+            assert ids_of(Filter { tags: ["dark"] })?.is_empty()
+            assert shelf().search("zine", 10)?.len() == 1
+            assert shelf().search("theirs", 10)?.is_empty()
+            assert [kind.value.clone() for kind in shelf().facets(Filter {})?.kinds] == ["brand"]
+            // The first time it is read again, and then also captured again.
+            shelf().read_again(id)?
+            shelf().retry(id)?
+            let _ = shelf().run_next({ _ => .Ok(Evidence { title: "A again" }) })?
+            let _ = shelf().read_next({ _ => .Read(icons()) })?
+        }
+        // No kind and no tags are answers too.
+        shelf().set_kind(id, "")?
+        shelf().set_tags(id, [])?
+        assert shelf().get(id)?.kind() == ""
+        assert shelf().get(id)?.all_tags().is_empty()
+        assert shelf().get(id)?.read() == .Some(Reading { tags: ["line-icons", "dark"], ..icons() })
+        let missing: Option<()> = try shelf().set_kind(99, "tool")
+        assert missing is .None
+        // What was set goes with the item, and the next one does not inherit it.
+        shelf().delete(id)?
+        assert sql"SELECT count(*) FROM corrections".scalar<i64>()? == 0
+    }
+}
+
+test "a library from before corrections keeps its readings" {
+    let old = migrations()
+    old.truncate(2)
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: old) } {
+        let _ = sql"INSERT INTO items (note, tags, created_at, state, claims, evidence) VALUES ('mine', 'calm', 7, 'ready', 1, '{}')".exec()?
+        let _ = sql"INSERT INTO readings (item, capture, state, claimed_at, kind, tags) VALUES (1, 1, 'done', 7, 'tool', 'dark')".exec()?
+        assert sql.migrate(migrations())? == 1
+        let item = shelf().get(1)?
+        assert item.note == "mine"
+        assert item.kind() == "tool"
+        assert item.all_tags() == ["calm", "dark"]
+        shelf().set_tags(1, ["quiet"])?
+        assert shelf().get(1)?.all_tags() == ["quiet"]
+    }
+}
+
+test "a library from before readings keeps everything and is read" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: [migrations()[0].clone()]) } {
+        let _ = sql"INSERT INTO items (url, note, tags, description, created_at, state, claims, evidence)
+                    VALUES ('https://linear.app/', 'love how the card settles', 'calm', 'A home page', 7, 'ready', 1,
+                            '{\"title\":\"Linear\",\"shots\":2}')".exec()?
+        let _ = sql"INSERT INTO items (url, note, created_at, state, error, claims)
+                    VALUES ('https://example.com/', '', 8, 'failed', 'offline', 1)".exec()?
+        assert sql.migrate(migrations())? == 2
+        assert sql.migrate(migrations())? == 0
+        let items = shelf().search("", 10)?
+        assert items.len() == 2
+        assert items[1].note == "love how the card settles"
+        assert items[1].tags == ["calm"]
+        assert items[1].description == "A home page"
+        assert items[1].evidence.shots == 2
+        assert items[1].reading == .Waiting
+        assert items[0].state == .Failed("offline")
+        // Only what was captured can be read.
+        assert unread()? == 1
+        assert shelf().read_next({ page =>
+            if page.picture == .Some(shelf().shot(1, 0)) { .Read(icons()) } else { .Failed("no picture") }
+        })? == .Read(1)
+        assert shelf().get(1)?.title() == "Icon library with MCP server"
+        assert shelf().search("stroke", 10)?.len() == 1
+    }
+}
+
+test "a post with a video lists each picture once, and the model gets a still" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let post = Evidence {
+            title: "Icon library", form: "post", shots: 3
+            media: [
+                Media { file: "media-0.mp4", kind: "video", still: "media-1.jpg", seconds: 15.0, at: 4.4 }
+                Media { file: "media-2.jpg", kind: "image", still: "media-2.jpg", at: 8.1, frame_of: "media-0.mp4" }
+                Media { file: "media-3.jpg", kind: "image", still: "media-3.jpg" }
+            ]
+        }
+        let id = shelf().add_link("example.com/post", "")?.id()
+        let _ = shelf().run_next({ job =>
+            for name in ["media-0.mp4", "media-1.jpg", "media-2.jpg", "media-3.jpg", "shot-0.jpg", "shot-1.jpg", "shot-2.jpg"] {
+                let _ = try std.sys.Fs.write("${job.out}/$name", b"x")
+            }
+            .Ok(post.clone())
+        })?
+        let folder = shelf().item_dir(id)
+        assert shelf().pictures(shelf().get(id)?) == ["$folder/media-1.jpg", "$folder/media-2.jpg", "$folder/media-3.jpg"]
+        assert shelf().cover(shelf().get(id)?) == .Some("$folder/media-1.jpg")
+        let _ = shelf().read_next({ page => if page.picture == .Some("$folder/media-1.jpg") { .Read(icons()) } else { .Failed("not a still") } })?
+        assert shelf().get(id)?.reading is .Done(_)
+        // Captures from before `media` only have shots.
+        let old = Item { evidence: Evidence { shots: 2 }, ..shelf().get(id)? }
+        assert shelf().pictures(old) == ["$folder/shot-0.jpg", "$folder/shot-1.jpg"]
+    }
+}

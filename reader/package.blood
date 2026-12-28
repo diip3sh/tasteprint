@@ -1,0 +1,8 @@
+/// Reads a captured item with the model that comes with macOS: what it is, its kind, its tags, what is worth
+/// keeping, and whether the capture shows it at all.
+Package {
+    name: "reader"
+    caps: [.Clock, .Fs, .Process, .Stdio]
+    test_caps: [.Clock, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "library", caps: [.Clock, .Fs, .Stdio] }]
+}

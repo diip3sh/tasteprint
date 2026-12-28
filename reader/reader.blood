@@ -1,0 +1,276 @@
+namespace reader
+
+/// Apple's command line for the model that comes with macOS 27.
+const FM: str = "/usr/bin/fm"
+/// One answer takes a second or two. All those about an item must fit in the time a claim on it lasts.
+const PATIENCE_NS: u64 = 35_000_000_000
+
+const NO_MODEL: str = "This Mac has no built-in language model. It comes with macOS 27."
+const NO_TERMS: str = "Apple's terms for its built-in model are not accepted on this Mac. To read them, run “sudo fm license” in Terminal."
+const SWITCHED_OFF: str = "Apple Intelligence is off. You can turn it on in System Settings."
+const NOT_ABLE: str = "This Mac does not support Apple Intelligence."
+const NOT_READY: str = "Apple's built-in model is not ready yet."
+
+@derive(Eq, Show)
+priv enum Trouble {
+    /// The model cannot be used at all.
+    Away(str)
+    Failed(str)
+    /// The safety filter stopped it. Some words alone are enough for that.
+    Refused
+}
+
+@derive(std.Json) priv struct Checked { trouble: str, words: str }
+@derive(std.Json) priv struct Named { what: str, kind: str }
+@derive(std.Json) priv struct Labelled { label: str }
+@derive(std.Json) priv struct Tagged { tags: Vec<str> }
+@derive(std.Json) priv struct Noted { seen: str, keep: str }
+
+/// Reads one item, for `library.Library.read_next`. Nothing leaves this Mac.
+pub fn read(page: library.Page) -> library.Answer needs { std.sys.Process } {
+    let .Some(picture) = page.picture else { return .Failed("there is no picture of it") }
+    try { .Read(study(page, picture)?) } catch {
+        Trouble.Away(why) => .Away(why)
+        Trouble.Failed(why) => .Failed(why)
+        Trouble.Refused => .Failed("Apple's model declined to look at it")
+    }
+}
+
+priv fn study(page: library.Page, picture: str) -> library.Reading needs { std.sys.Process } fails { Trouble } {
+    let e = page.evidence
+    // A picture taken from inside a page has nothing laid over it, and neither has the user's own image.
+    let is_page = page.source is .Link(_) && (std.path.file_name(picture) ?? "").starts_with("shot-")
+    let fault = if is_page { check(e, picture)? } else { Fault.None }
+    // What it would say here is about the login form or the empty page.
+    if fault is .Hides(why) { return library.Reading { fault: why.clone() } }
+
+    let words = page_words(page)
+    let named = ask<Named>(what_question(), .Some(picture.clone()), "$words\n$WHAT_PROMPT") catch {
+        Trouble.Refused => ask<Named>(what_question(), .Some(picture.clone()), "$NO_WORDS\n$WHAT_PROMPT")?
+        other => fail other
+    }
+    let label = ask<Labelled>(heading_question(), .None, "Sentence: ${named.what}") catch {
+        Trouble.Refused => Labelled { label: "" }
+        other => fail other
+    }
+    let seen = ask<Tagged>(tags_question(), .Some(picture.clone()), "This is: ${named.what}\n$TAGS_PROMPT") catch {
+        // The sentence may repeat the page's words.
+        Trouble.Refused => ask<Tagged>(tags_question(), .Some(picture.clone()), TAGS_PROMPT)?
+        other => fail other
+    }
+    let noted = ask<Noted>(keep_question(), .Some(picture.clone()), "What is worth borrowing here?") catch {
+        Trouble.Refused => Noted { seen: "", keep: "" }
+        other => fail other
+    }
+    let kind = ""
+    for (asked, name) in kinds() { if asked == named.kind { kind = name.clone() } }
+    library.Reading {
+        heading: short(label.label)
+        kind: kind.clone()
+        tags: judge_tags(seen.tags, kind, e)
+        keep: sentences(noted.keep)
+        fault: if fault is .Covers(why) { why.clone() } else { "" }
+    }
+}
+
+const NO_WORDS: str = "There are no words with it."
+
+/// What the page says about itself. Every line has a name in front, because `fm` takes a text that starts
+/// with a dash for an option.
+priv fn page_words(page: library.Page) -> str {
+    let e = page.evidence
+    let lines: Vec<str> = []
+    if page.source is .Link(url) { lines.push("Site: ${library.site(url)}") }
+    if !e.author.is_empty() { lines.push("By: ${cut(e.author, 100)}") }
+    if !e.title.is_empty() { lines.push("Title: ${cut(e.title, 200)}") }
+    // The summary of a post only says who wrote it and when. A page's text starts with its menu.
+    let about = if e.form == "post" && !e.text.is_empty() { cut(e.text, 600) } else { cut(e.summary, 400) }
+    if !about.is_empty() { lines.push("Summary: $about") }
+    if lines.is_empty() { NO_WORDS } else { std.text.join(lines, "\n") }
+}
+
+@derive(Eq, Show)
+priv enum Fault {
+    None
+    /// The thing can still be seen.
+    Covers(str)
+    /// The picture shows something else.
+    Hides(str)
+}
+
+/// Whether the screenshot shows the page. The model finds boxes laid over it. How empty the page is gets measured,
+/// because the model takes quiet dark pages for unfinished ones.
+priv fn check(e: library.Evidence, picture: str) -> Fault needs { std.sys.Process } fails { Trouble } {
+    let ground = if e.palette.is_empty() { 0.0 } else { e.palette[0].percent }
+    let letters = e.text.len()
+    if ground >= 97.0 && letters < 100 { return .Hides("The page is almost blank. It may not have finished loading.") }
+    let checked = ask<Checked>(trouble_question(), .Some(picture.clone()), TROUBLE_PROMPT)?
+    judge(checked.trouble, ground, letters)
+}
+
+/// A login form in front of a page with much to read covers it. With little to read, the form is all there is.
+priv fn judge(trouble: str, ground: f64, letters: u64) -> Fault {
+    if trouble == COOKIES { return .Covers("A cookie notice covers part of the page.") }
+    if trouble == LOGIN {
+        return if letters < 1_000 { .Hides("The picture shows a login form, not the page behind it.") }
+            else { .Covers("A box to log in covers part of the page.") }
+    }
+    if trouble == FAULTY && letters < 1_000 { return .Hides("The picture shows an error message.") }
+    if trouble == LOADING && ground >= 90.0 && letters < 300 { return .Hides("The page had not finished loading.") }
+    .None
+}
+
+/// The model's tags where the measurements allow them, and then what can be measured.
+priv fn judge_tags(seen: Vec<str>, kind: str, e: library.Evidence) -> Vec<str> {
+    let ground = if e.palette.is_empty() { 100.0 } else { e.palette[0].percent }
+    let kept: Vec<str> = []
+    for asked in seen {
+        for tag in tags() {
+            if put_to_model(tag) != asked || kept.contains(tag) { continue }
+            // It calls almost everything minimal. Pages that are have one colour nearly everywhere.
+            if tag == "minimal" && ground < 80.0 { continue }
+            if tag == "long-text" && kind != "article" { continue }
+            kept.push(tag.clone())
+        }
+    }
+    kept.append_move(measured_tags(e))
+    kept
+}
+
+priv fn measured_tags(e: library.Evidence) -> Vec<str> {
+    let found: Vec<str> = []
+    let share = 0.0
+    let light = 0.0
+    let tinted = 0.0
+    let vivid = 0.0
+    for swatch in e.palette {
+        let (lightness, chroma) = tone(swatch.hex)
+        share += swatch.percent
+        light += lightness * swatch.percent
+        if chroma > 0.08 { tinted += swatch.percent }
+        if chroma > 0.25 { vivid += swatch.percent }
+    }
+    if share > 0.0 {
+        if light / share < 0.3 { found.push("dark") } else if light / share > 0.8 { found.push("light") }
+        // The palette has only the largest colours. What it leaves out may be many small ones, as in a grid of photos.
+        if vivid / share > 0.2 { found.push("colourful") } else if tinted < 1.0 && share > 95.0 { found.push("monochrome") }
+    }
+    if !e.fonts.is_empty() && std.text.ascii_lower_str(e.fonts[0].family).contains("mono") { found.push("mono-type") }
+    for media in e.media { if media.kind == "video" && !found.contains("video") { found.push("video") } }
+    found
+}
+
+/// Lightness and colourfulness of `#rrggbb`, each from 0 to 1.
+priv fn tone(hex: str) -> (f64, f64) {
+    let value: u64 = 0
+    for c in std.text.ascii_lower_str(hex).chars() {
+        if c >= '0' && c <= '9' { value = value * 16 + (c - '0').to_u64() }
+        if c >= 'a' && c <= 'f' { value = value * 16 + (c - 'a').to_u64() + 10 }
+    }
+    let r = (value / 65_536 % 256).to_f64()
+    let g = (value / 256 % 256).to_f64()
+    let b = (value % 256).to_f64()
+    let most = std.num.max(r, std.num.max(g, b))
+    let least = std.num.min(r, std.num.min(g, b))
+    ((0.299 * r + 0.587 * g + 0.114 * b) / 255.0, (most - least) / 255.0)
+}
+
+/// A heading of about eight words. The model often goes on after them.
+priv fn short(label: str) -> str {
+    let line = plain(label)
+    // What comes after enough words is left out, but a comma can also stand between two adjectives.
+    let marks: Vec<(str, u64)> = [(": ", 3), (" - ", 3), (" – ", 3), (" — ", 3), ("; ", 4), (", ", 4)]
+    for (mark, enough) in marks {
+        if words_in(line).len() <= MOST_WORDS { break }
+        let at = line.find(mark) catch { std.NotFound { .. } => continue }
+        let start = line[..at].clone()
+        // A figure is never the second of two adjectives.
+        let most_telling = if is_figure(line[at + mark.len()..].clone()) { 3u64 } else { enough }
+        if words_in(start).len() >= most_telling { line = start }
+    }
+    let words = words_in(line)
+    if words.len() > MOST_WORDS {
+        words.truncate(whole_quote(words))
+        while !words.is_empty() && joins(words[words.len() - 1]) { words.truncate(words.len() - 1) }
+    }
+    let joined = std.text.join(words, " ")
+    while joined.ends_with(".") || joined.ends_with(",") { joined = joined[..joined.len() - 1].clone() }
+    cut(joined, 90)
+}
+
+const MOST_WORDS: u64 = 8
+
+priv fn is_figure(said: str) -> bool {
+    for sign in ["$$", "£", "€"] { if said.starts_with(sign) { return true } }
+    !said.is_empty() && std.text.is_ascii_digit(said.byte(0))
+}
+
+/// How many words to keep: `MOST_WORDS`, or a few more if a quoted name would be cut in two.
+priv fn whole_quote(words: Vec<str>) -> u64 {
+    let is_open = false
+    for at in 0..std.num.min(words.len(), MOST_WORDS + 4) {
+        for mark in ["'", "\"", "‘", "“"] { if words[at].starts_with(mark) { is_open = true } }
+        for mark in ["'", "\"", "’", "”"] { if words[at].ends_with(mark) { is_open = false } }
+        if at + 1 >= MOST_WORDS && !is_open { return at + 1 }
+    }
+    MOST_WORDS
+}
+
+/// A word that leaves a heading hanging when it is the last one.
+priv fn joins(word: str) -> bool {
+    match word {
+        "a" | "an" | "the" | "and" | "or" | "of" | "for" | "in" | "on" | "with" | "to" | "from" | "by" | "that" | "which" | "as" | "at" | "is" => true
+        _ => false
+    }
+}
+
+/// At most two sentences.
+priv fn sentences(said: str) -> str {
+    let line = plain(said)
+    let end: u64 = 0
+    for _ in 0..2 { end = (line.find_from(". ", end) catch { std.NotFound { .. } => return cut(line, 320) }) + 1 }
+    cut(line[..end].clone(), 320)
+}
+
+priv fn words_in(line: str) -> Vec<str> { [word.clone() for word in line.split(" ") if !word.is_empty()] }
+
+/// One line, without control characters.
+priv fn plain(said: str) -> str {
+    let line = ""
+    for c in said.chars() { if c < 32 || c == 127 { line.push(" ") } else { line.push_char(c) } }
+    std.text.join(words_in(line), " ")
+}
+
+priv fn cut(said: str, most: u64) -> str {
+    if said.len() <= most { said.clone() } else { said[..said.floor_char_boundary(most)].clone() }
+}
+
+/// Asks the model on this Mac. `system` is that model, whatever the user has set up for `fm`.
+priv fn ask<T: std.Json>(q: Question, picture: Option<str>, prompt: str) -> T needs { std.sys.Process } fails { Trouble } {
+    let fm = std.sys.command(FM)
+    for part in ["respond", "--model", "system", "--no-stream", "--greedy", "--schema", q.schema.clone(), "--instructions", q.role.clone()] {
+        std.sys.arg(mut fm, part)
+    }
+    if picture is .Some(path) {
+        std.sys.arg(mut fm, "--image")
+        std.sys.arg(mut fm, path)
+    }
+    std.sys.arg(mut fm, "--text")
+    std.sys.arg(mut fm, prompt)
+    std.sys.timeout(mut fm, PATIENCE_NS)
+    try { std.json.decode<T>(std.sys.Process.run(fm)?.stdout)? } catch {
+        std.sys.Nonzero { output } => fail explain(output.status, output.stderr)
+        std.sys.IoError { kind, .. } => fail if kind is .TimedOut { Trouble.Failed("Apple's model took too long") } else { Trouble.Away(NO_MODEL) }
+        std.json.Bad { .. } => fail Trouble.Failed("Apple's model gave no usable answer")
+    }
+}
+
+/// `fm` has one exit status for the terms, and only words for everything else.
+priv fn explain(status: std.sys.Exit, said: str) -> Trouble {
+    if status == .Code(69) { return .Away(NO_TERMS) }
+    if said.contains("guardrail") { return .Refused }
+    if said.contains("Apple Intelligence is not enabled") { return .Away(SWITCHED_OFF) }
+    if said.contains("not support Apple Intelligence") { return .Away(NOT_ABLE) }
+    if said.contains("not available") || said.contains("not ready") || said.contains("unavailable") { return .Away(NOT_READY) }
+    .Failed("Apple's model could not read it")
+}

@@ -1,0 +1,46 @@
+namespace mac
+
+/// Two seconds of 32 by 32 pixels, red and then blue, with a silent sound track.
+const FILM: str = "mac/samples/film.mp4"
+/// Two frames of 8 by 8 pixels, red for 50 ms and then blue for 300 ms.
+const GIF: str = "mac/samples/flash.gif"
+
+/// Waits up to three seconds for something, while macOS works.
+@inline
+priv fn wait_for(done: || -> bool) -> bool needs { Films } {
+    for _ in 0..150 {
+        if done() { return true }
+        breathe(0.02)
+    }
+    false
+}
+
+test "a film hands over its frames, goes to a moment, and goes round" {
+    provide { Cocoa, Films } {
+        let film = Film.open(FILM, 32, 32)
+        assert wait_for(|| -> bool { film.ready() })
+        assert film.has_sound()
+        // It stands still until it is told to play.
+        film.go(1.5)
+        let at = 0.0
+        assert wait_for(|| -> bool { if film.frame() is .Some((frame, time)) { let_go(frame); at = time }; (at - 1.5).abs() < 0.05 })
+        assert (film.now() - 1.5).abs() < 0.05
+        breathe(0.1)
+        assert (film.now() - 1.5).abs() < 0.05
+        film.play()
+        assert wait_for(|| -> bool { film.now() < 1.0 })
+        assert wait_for(|| -> bool { let next = film.frame(); if next is .Some((f, _)) { let_go(f) }; !(next is .None) })
+        film.close()
+    }
+}
+
+test "a GIF hands over its frames with the time each one stays" {
+    provide { Films } {
+        let .Some(gif) = Gif.open(GIF) else { assert false; return }
+        let waits: Vec<u64> = []
+        for _ in 0..3 { if gif.next() is .Some((_, wait)) { waits.push(wait / 1_000_000) } }
+        assert waits == [50, 300, 50]
+        gif.close()
+        assert Gif.open("$GIF.missing") is .None
+    }
+}

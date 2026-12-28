@@ -1,0 +1,135 @@
+namespace capture
+
+const WIDTH: f64 = 1440.0
+const HEIGHT: f64 = 900.0
+const LOAD_MS: u64 = 25_000
+const ANSWER_MS: u64 = 10_000
+/// What Safari calls itself. A bare web view leaves the end out, and some sites then serve a fallback page.
+const AGENT: str = "Version/26.0 Safari/605.1.15"
+
+/// What a capture in the child takes.
+priv bundle Page = { Web, Callbacks, Classes, objc.BlockRuntime, std.sys.Clock, std.sys.Fs }
+
+/// The one web view of a capture, in a window that nobody sees.
+@derive(Copy)
+pub struct View { web: Obj, window: Obj }
+
+/// Needs the main thread, and may only run once in a process.
+pub fn View.open() -> View needs { Page } fails { Problem } {
+    // Prohibited: no Dock icon, no menu bar, never takes focus.
+    let _ = Web.set_activation(Web.shared_app(Web.app_class()), 2)
+    let .Some(delegate) = navigation_delegate() else { fail .Because("the web view could not start") }
+    let configuration = Web.make(Web.configuration_class())
+    // Nothing from one capture reaches the next, or stays on disk.
+    Web.set_store(configuration, Web.private_store(Web.store_class()))
+    Web.set_agent(configuration, ns(AGENT))
+    // 1 is sound: silent videos play by themselves, and nothing is ever heard.
+    Web.set_click_to_play(configuration, 1)
+    // 0 is the start of the document, before the page's own scripts.
+    let listener = Web.init_user_script(Web.alloc(Web.user_script_class()), ns(KEEP_POST), 0, true)
+    Web.add_user_script(Web.page_scripts(configuration), listener)
+    let web = Web.init_view(Web.alloc(Web.view_class()), objc.CgRect.new(0.0, 0.0, WIDTH, HEIGHT), configuration)
+    Web.set_delegate(web, delegate)
+    // Pages hold back animations while nothing shows them. This one gets a window far off every screen, and WebKit
+    // is told not to mind that. It is a private call, so it may be missing one day.
+    let window = Web.init_window(Web.alloc(Web.window_class()), objc.CgRect.new(-20000.0, -20000.0, WIDTH, HEIGHT), 0, 2, false)
+    if Web.responds(web, Classes.selector(c"_setWindowOcclusionDetectionEnabled:")) { Web.notice_covered(web, false) }
+    Web.set_content(window, web)
+    Web.order_back(window, .None)
+    View { web, window }
+}
+
+/// Loads a page and waits until it is there. Fails with a reason the user can read.
+pub fn View.visit(view: View, url: str) needs { Page } fails { Problem } {
+    let .Some(target) = Web.url(Web.url_class(), ns(url)) else { fail .Because("that link is not valid") }
+    forget()
+    let _ = Web.load(view.web, Web.request(Web.request_class(), target))
+    wait_for(LOAD_MS, || peek(FINISHED) is .Some(_) || peek(PROBLEM) is .Some(_))
+    if peek(PROBLEM) is .Some(problem) { fail .Because(text_of(problem)) }
+    if refusal() is .Some(first) {
+        // Some sites answer every first visit with a page that does nothing but load itself again.
+        if first == 403 || first == 429 || first == 503 {
+            clear(FINISHED)
+            wait_for(6_000, || peek(FINISHED) is .Some(_))
+        }
+        if refusal() is .Some(code) { fail .Because("the site answered $code") }
+    }
+    // Some pages never finish loading because of a stream or a slow tracker. What is there is enough.
+    if peek(FINISHED) is .None && view.script("document.readyState")? == "loading" {
+        fail .Because("the page took too long to load")
+    }
+    // The same, from sites that do not call that page an error.
+    let _ = try { view.wait_until(6_000, HAS_CONTENT)? } catch { Problem.Because(_) => false }
+}
+
+const HAS_CONTENT: str = "String(!!(document.title || document.body?.innerText.trim() || document.querySelector('img, video, canvas, svg, iframe')))"
+
+/// The status the site answered with, if it is one that means no.
+priv fn refusal() -> Option<i64> needs { Web, Callbacks, Classes } {
+    let .Some(status) = peek(STATUS) else { return .None }
+    let code = Web.integer(status)
+    if code >= 400 { .Some(code) } else { .None }
+}
+
+/// Shows a page of Magpie's own making.
+pub fn View.show(view: View, html: str, w: f64, h: f64) needs { Page } {
+    Web.set_size(view.window, objc.CgSize.new(w, h))
+    forget()
+    let _ = Web.load_html(view.web, ns(html), .None)
+    wait_for(LOAD_MS, || peek(FINISHED) is .Some(_) || peek(PROBLEM) is .Some(_))
+}
+
+priv fn forget() needs { Web } {
+    clear(FINISHED)
+    clear(PROBLEM)
+    clear(STATUS)
+}
+
+/// Evaluates an expression that returns a string, in a world the page's own scripts cannot reach.
+pub fn View.script(view: View, source: str) -> str needs { Page } fails { Problem } {
+    text_of(answer({ done => Web.evaluate(view.web, ns(source), .None, Web.private_world(Web.world_class()), done) })?)
+}
+
+/// Waits until an expression answers "true", or for `ms`.
+pub fn View.wait_until(view: View, ms: u64, source: str) -> bool needs { Page } fails { Problem } {
+    let ends = std.sys.Clock.now() + std.num.min(ms, left_ms()) * 1_000_000
+    while std.sys.Clock.now() < ends {
+        if view.script(source)? == "true" { return true }
+        wait_for(150, || false)
+    }
+    false
+}
+
+pub fn View.photograph(view: View, out: str) -> image.Image
+    needs { Page } fails { Problem, std.sys.IoError, image.Error } {
+    let picture = answer({ done => Web.snapshot(view.web, .None, done) })?
+    let .Some(tiff) = Web.tiff(picture) else { fail .Because("the page could not be drawn") }
+    let .Some(bitmap) = Web.bitmap(Web.bitmap_class(), tiff) else { fail .Because("the page could not be drawn") }
+    pixels_of(bitmap, out)?
+}
+
+/// Moves a picture from AppKit into Blood, by way of a file in `out`.
+priv fn pixels_of(bitmap: Obj, out: str) -> image.Image needs { Web, std.sys.Fs } fails { Problem, std.sys.IoError, image.Error } {
+    // 4 is PNG.
+    let .Some(png) = Web.encode(bitmap, 4, Web.make(Web.dictionary_class())) else { fail .Because("the picture could not be read") }
+    let path = "$out/drawn.png"
+    if !Web.write(png, ns(path), false) { fail .Because("the picture could not be read") }
+    image.decode(std.sys.Fs.read(path)?, image.Caps {})?
+}
+
+/// Starts something that ends in a callback, and waits for what the callback brings.
+priv fn answer(start: |objc.ObjcBlock<fn(Option<Obj>, Option<Obj>) -> ()>| -> ()) -> Obj
+    needs { Page } fails { Problem } {
+    clear(RESULT)
+    clear(ERROR)
+    let done = Web.on_result() { value, error =>
+        if value is .Some(v) { put(RESULT, v) } else {
+            put(ERROR, if error is .Some(e) { Web.describe(e) } else { ns("the page returned nothing") })
+        }
+    }
+    defer objc.block_release(move done)
+    start(done)
+    wait_for(ANSWER_MS, || peek(RESULT) is .Some(_) || peek(ERROR) is .Some(_))
+    if peek(RESULT) is .Some(value) { return value }
+    fail .Because(if peek(ERROR) is .Some(error) { text_of(error) } else { "the page stopped responding" })
+}

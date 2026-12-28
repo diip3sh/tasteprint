@@ -1,0 +1,239 @@
+namespace capture
+
+/// What a link points at, judged by the link alone. This is the only per-site table: everything a site does not
+/// need here is read from the page itself, in `look.blood`.
+@derive(Eq, Show)
+priv enum Place {
+    /// One post on X, by its number.
+    Post(str)
+    /// One video on a site that describes its videos to anyone who asks. Holds that address, and stills to try.
+    Film { about: str, stills: Vec<str>, frames: Vec<str> }
+    /// A Figma file.
+    Canvas(Sheet)
+    /// A page around one piece of work, and the `form` that work has.
+    Piece(str)
+    /// A video or picture by itself.
+    File
+    Page
+}
+
+/// A Figma file and the part of it the link points at.
+@derive(Eq, Show)
+pub struct Sheet {
+    /// `design`, `board` or `slides`.
+    kind: str
+    key: str
+    /// A page or frame, as in `12-34`, or nothing.
+    node: str
+}
+
+/// `0-1` is the first page of every file, so a link to it is about the file and not about one frame in it.
+pub fn Sheet.is_whole(s: Sheet) -> bool { s.node.is_empty() || s.node == "0-1" }
+
+/// Sites whose pages hold one piece of work: the host, how its path starts, and the form of the work.
+const PIECES: [(str, str, str); 15] = [
+    ("dribbble.com", "/shots/", "image")
+    ("behance.net", "/gallery/", "image")
+    ("pinterest.com", "/pin/", "image")
+    ("deviantart.com", "/*/art/", "image")
+    ("artstation.com", "/artwork/", "image")
+    ("figma.com", "/community/", "canvas")
+    ("instagram.com", "/p/", "post")
+    ("instagram.com", "/reel/", "post")
+    ("threads.com", "/*/post/", "post")
+    ("threads.net", "/*/post/", "post")
+    ("bsky.app", "/profile/*/post/", "post")
+    ("linkedin.com", "/posts/", "post")
+    ("linkedin.com", "/feed/update/", "post")
+    ("tiktok.com", "/*/photo/", "post")
+    ("youtube.com", "/clip/", "video")
+]
+
+/// Sites that describe a page to anyone who asks, in the format called oEmbed: the host, how the path starts, and
+/// the address to ask, which the link is added to.
+const DESCRIBED: [(str, str, str); 5] = [
+    ("vimeo.com", "/", "https://vimeo.com/api/oembed.json?width=1920&url=")
+    ("tiktok.com", "/*/video/", "https://www.tiktok.com/oembed?url=")
+    ("loom.com", "/share/", "https://www.loom.com/v1/oembed?url=")
+    ("pinterest.com", "/pin/", "https://www.pinterest.com/oembed.json?url=")
+    ("deviantart.com", "/*/art/", "https://backend.deviantart.com/oembed?url=")
+]
+
+/// Sites that show a post by itself, for other sites to embed: the host, how the path starts, and what to add to it.
+const EMBEDS: [(str, str, str); 4] = [
+    ("instagram.com", "/p/", "embed/captioned/")
+    ("instagram.com", "/reel/", "embed/captioned/")
+    ("threads.com", "/*/post/", "embed")
+    ("threads.net", "/*/post/", "embed")
+]
+
+/// Sites whose terms or players keep their videos to themselves. Magpie stores their stills only.
+const STILLS_ONLY: [str; 8] = [
+    "youtube.com", "vimeo.com", "instagram.com", "tiktok.com", "threads.com", "threads.net", "linkedin.com", "loom.com"
+]
+
+const FILES: [str; 9] = [".mp4", ".m4v", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".gif", ".webp"]
+
+priv fn place(link: str) -> Place {
+    let url = std.url.parse(link) catch { std.Malformed { .. } => return .Page }
+    let host = site_of(url.host)
+    let parts = [part.clone() for part in url.path.split("/") if !part.is_empty()]
+    if host == "x.com" || host == "twitter.com" {
+        for at in 0..parts.len() {
+            if parts[at] == "status" && at + 1 < parts.len() && is_number(parts[at + 1]) { return .Post(parts[at + 1].clone()) }
+        }
+        return .Page
+    }
+    if host == "youtube.com" || host == "youtu.be" {
+        if youtube_id(host, parts, url.query ?? "") is .Some(id) { return youtube(id) }
+    }
+    let is_film = is_on(host, "tiktok.com") || is_on(host, "loom.com")
+    if is_on(host, "vimeo.com") { for part in parts { if is_number(part) { is_film = true } } }
+    if is_film && described(link) is .Some(about) { return .Film { about, stills: [], frames: [] } }
+    if host == "figma.com" && parts.len() >= 2 {
+        let kind = match parts[0] { "design" | "file" | "proto" => "design", "board" => "board", "slides" | "deck" => "slides", _ => "" }
+        if !kind.is_empty() && is_word(parts[1]) {
+            let node = query_value(url.query ?? "", "node-id").replace("%3A", "-").replace(":", "-")
+            return .Canvas(Sheet { kind, key: parts[1].clone(), node: if is_node(node) { node } else { "" } })
+        }
+    }
+    for (site, path, form) in PIECES { if is_on(host, site) && path_starts(parts, path) { return .Piece(form.clone()) } }
+    let file = std.text.ascii_lower_str(url.path)
+    for ending in FILES { if file.ends_with(ending) { return .File } }
+    .Page
+}
+
+/// Where to ask the site what this link is about.
+priv fn described(link: str) -> Option<str> {
+    let url = std.url.parse(link) catch { std.Malformed { .. } => return .None }
+    let parts = [part.clone() for part in url.path.split("/") if !part.is_empty()]
+    for (site, path, ask_at) in DESCRIBED {
+        if is_on(site_of(url.host), site) && path_starts(parts, path) {
+            let about = ask_at.clone()
+            std.url.encode_component(mut about, link)
+            return .Some(about)
+        }
+    }
+    .None
+}
+
+/// The address of a post without the site around it.
+priv fn embed_of(link: str) -> Option<str> {
+    let url = std.url.parse(link) catch { std.Malformed { .. } => return .None }
+    let parts = [part.clone() for part in url.path.split("/") if !part.is_empty()]
+    for (site, path, ending) in EMBEDS {
+        if site_of(url.host) == site && path_starts(parts, path) {
+            // What follows the post's own name, if anything, is a picture in it.
+            parts.truncate(path.split("/").len() - 1)
+            return .Some("https://www.$site/${std.text.join(parts, "/")}/$ending")
+        }
+    }
+    .None
+}
+
+/// `path` is written as in `PIECES`, where `*` stands for any one part.
+priv fn path_starts(parts: Vec<str>, path: str) -> bool {
+    let wanted = [part.clone() for part in path.split("/") if !part.is_empty()]
+    // Something must follow: the thing itself.
+    if parts.len() <= wanted.len() { return false }
+    for at in 0..wanted.len() { if wanted[at] != "*" && wanted[at] != parts[at] { return false } }
+    true
+}
+
+/// The host without the `www.` or `m.` some links carry.
+priv fn site_of(host: str) -> str {
+    for prefix in ["www.", "m.", "mobile."] { if host.starts_with(prefix) { return host[prefix.len()..].clone() } }
+    host.clone()
+}
+
+/// Is `host` this site, or one of its subdomains, such as `in.pinterest.com`?
+priv fn is_on(host: str, site: str) -> bool { host == site || host.ends_with(".$site") }
+
+priv fn keeps_its_videos(link: str) -> bool {
+    let url = std.url.parse(link) catch { std.Malformed { .. } => return false }
+    for site in STILLS_ONLY { if is_on(url.host, site) { return true } }
+    false
+}
+
+priv fn youtube_id(host: str, parts: Vec<str>, query: str) -> Option<str> {
+    let id = if host == "youtu.be" { if parts.is_empty() { "" } else { parts[0].clone() } }
+        else if parts.len() == 2 && (parts[0] == "shorts" || parts[0] == "live" || parts[0] == "embed") { parts[1].clone() }
+        else { query_value(query, "v") }
+    if id.len() == 11 && is_word(id) { .Some(id) } else { .None }
+}
+
+/// YouTube makes its thumbnails and three frames of every video public. Not every video has the large ones.
+priv fn youtube(id: str) -> Place {
+    let about = "https://www.youtube.com/oembed?format=json&url="
+    std.url.encode_component(mut about, "https://www.youtube.com/watch?v=$id")
+    let at = "https://i.ytimg.com/vi/$id"
+    .Film {
+        about
+        stills: ["$at/maxresdefault.jpg", "$at/sddefault.jpg", "$at/hqdefault.jpg"]
+        frames: ["$at/maxres1.jpg", "$at/maxres2.jpg", "$at/maxres3.jpg"]
+    }
+}
+
+priv fn query_value(query: str, key: str) -> str {
+    for pair in query.split("&") { if pair.starts_with("$key=") { return pair[key.len() + 1..].clone() } }
+    ""
+}
+
+priv fn is_number(text: str) -> bool { made_of(text, |b| std.text.is_ascii_digit(b)) }
+priv fn is_node(text: str) -> bool { made_of(text, |b| std.text.is_ascii_digit(b) || b == '-') }
+priv fn is_word(text: str) -> bool { made_of(text, |b| std.text.is_ascii_alnum(b) || b == '-' || b == '_') }
+priv fn made_of(text: str, ok: u8 -> bool) -> bool {
+    for at in 0..text.len() { if !ok(text.byte(at)) { return false } }
+    !text.is_empty()
+}
+
+/// Where a picture may be had in better quality than the page shows it, the best first and `link` itself last.
+priv fn larger(link: str) -> Vec<str> {
+    let url = std.url.parse(link) catch { std.Malformed { .. } => return [link.clone()] }
+    let bare = link.split("?")[0].clone()
+    let better: Vec<str> = []
+    if url.host == "pbs.twimg.com" {
+        better.push("$bare?name=orig")
+        better.push("$bare?name=large")
+    }
+    // Dribbble shrinks a picture when asked to with `?resize=`.
+    if url.host == "cdn.dribbble.com" && (url.query ?? "").contains("resize=") { better.push(bare) }
+    if url.host == "cdn.bsky.app" { swap_part(mut better, link, 4, ["feed_fullsize"]) }
+    // The sizes these two offer are a part of the path.
+    if url.host == "i.pinimg.com" { swap_part(mut better, link, 3, ["originals", "736x"]) }
+    if url.host.ends_with(".behance.net") && url.path.starts_with("/project_modules/") {
+        swap_part(mut better, link, 4, ["source", "1400"])
+    }
+    better.push(link.clone())
+    better
+}
+
+/// Adds the link with one of its parts between slashes replaced by each of `words`.
+priv fn swap_part(mut links: Vec<str>, link: str, at: u64, words: Vec<str>) {
+    for word in words {
+        let parts = link.split("/")
+        if at >= parts.len() { return }
+        parts[at] = word.clone()
+        links.push(std.text.join(parts, "/"))
+    }
+}
+
+/// May this address, which a page or a reply named, be downloaded for a link saved from `from`?
+/// The page is not trusted: it could name a file on this Mac or a device on the user's own network.
+priv fn may_fetch(link: str, from: str) -> bool {
+    let url = std.url.parse(link) catch { std.Malformed { .. } => return false }
+    if url.scheme != "http" && url.scheme != "https" { return false }
+    let source = std.url.parse(from) catch { std.Malformed { .. } => return false }
+    if url.host == source.host { return true }
+    if !url.host.contains(".") || url.host.starts_with("[") || url.host.ends_with(".") || url.host.ends_with(".local") { return false }
+    let numbers = url.host.split(".")
+    // No domain ends in a part that starts with a digit, so this is an address. Addresses have short, octal and
+    // hexadecimal spellings too, which are only ever used to hide one: `127.1` is this Mac.
+    if !std.text.is_ascii_digit(numbers[numbers.len() - 1].byte(0)) { return true }
+    if numbers.len() != 4 { return false }
+    for number in numbers { if !is_number(number) || (number.len() > 1 && number.starts_with("0")) { return false } }
+    let first = numbers[0]
+    let second = std.num.parse_u64(numbers[1]) ?? 0
+    !(first == "0" || first == "10" || first == "127" || (first == "169" && second == 254)
+        || (first == "192" && second == 168) || (first == "172" && second >= 16 && second < 32))
+}

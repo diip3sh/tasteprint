@@ -1,0 +1,41 @@
+namespace capture
+
+const PICTURE_BYTES: i64 = 25_000_000
+const PICTURE_MS: u64 = 10_000
+const VIDEO_BYTES: i64 = 60_000_000
+const VIDEO_MS: u64 = 25_000
+
+/// Downloads `url` to `path`, as a visitor without an account. `false` if the site refuses, or it is more than
+/// `most` bytes or `ms` milliseconds.
+priv fn fetch(url: str, path: str, most: i64, ms: u64) -> bool needs { Page } {
+    let .Some(target) = Web.url(Web.url_class(), ns(url)) else { return false }
+    let request = Web.request_from(Web.open_request_class(), target)
+    Web.set_header(request, ns("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) $AGENT"), ns("User-Agent"))
+    // Private: no cookies, cache or passwords of the user. The main queue: answers arrive in `wait_for`.
+    let session = Web.session(Web.session_class(), Web.private_session(Web.session_configuration_class()), .None, Web.main_queue(Web.queue_class()))
+    clear(RESULT)
+    clear(ERROR)
+    let done = Web.on_download() { data, response, error =>
+        let ok = response is .Some(r) && Web.is_a(r, Web.http_class()) && Web.status(r) / 100 == 2
+        if ok && error is .None && data is .Some(bytes) { put(RESULT, bytes) } else { put(ERROR, ns("refused")) }
+    }
+    defer objc.block_release(move done)
+    let task = Web.download(session, request, done)
+    Web.start(task)
+    wait_for(ms, || peek(RESULT) is .Some(_) || peek(ERROR) is .Some(_) || Web.received(task) > most || Web.expected(task) > most)
+    if peek(RESULT) is .None && peek(ERROR) is .None {
+        Web.cancel(task)
+        // Its callback still comes, and must not be taken for the answer to the next download.
+        wait_for(1_000, || peek(ERROR) is .Some(_))
+        return false
+    }
+    let .Some(bytes) = peek(RESULT) else { return false }
+    Web.write(bytes, ns(path), false)
+}
+
+/// The text of a small reply, such as a description in JSON.
+priv fn fetch_text(url: str, out: str) -> Option<str> needs { Page } {
+    let path = "$out/reply"
+    if !fetch(url, path, 2_000_000, PICTURE_MS) { return .None }
+    (try std.sys.Fs.read_text(path)).ok()
+}

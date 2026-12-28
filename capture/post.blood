@@ -1,0 +1,300 @@
+namespace capture
+
+/// Runs before the scripts of every page and does nothing outside X's embed. The embed asks X for the post, and this
+/// keeps the answer where the capture can read it: in the page, which both script worlds share.
+const KEEP_POST: str = r##"(() => {
+  if (location.hostname !== "platform.twitter.com") return;
+  const open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    if (String(url).includes("/tweet-result")) this.addEventListener("loadend", () => {
+      const kept = document.createElement("script");
+      kept.type = "application/json";
+      kept.id = "magpie-post";
+      kept.dataset.status = this.status;
+      const body = this.responseType === "" || this.responseType === "text" ? this.responseText : JSON.stringify(this.response);
+      kept.textContent = body || " ";
+      document.documentElement.append(kept);
+    });
+    return open.call(this, method, url, ...rest);
+  };
+})()"##
+const HAS_POST: str = "String(!!document.getElementById('magpie-post'))"
+const READ_POST: str = "document.getElementById('magpie-post')?.textContent ?? ''"
+const POST_STATUS: str = "document.getElementById('magpie-post')?.dataset.status ?? ''"
+
+/// The parts Magpie reads of the post that X gives its embed. X leaves out what does not apply.
+@derive(std.Json, Default)
+priv struct Tweet {
+    @std.Json(rename: "__typename") kind: str = ""
+    text: str = ""
+    created_at: str = ""
+    user: TweetUser = TweetUser {}
+    entities: TweetLinks = TweetLinks {}
+    @std.Json(rename: "mediaDetails") media: Vec<TweetMedia> = []
+    quoted_tweet: Option<Quoted> = .None
+    card: Option<TweetCard> = .None
+    article: Option<TweetArticle> = .None
+    /// Present when `text` is only the start of a long post.
+    note_tweet: Option<TweetNote> = .None
+}
+
+/// A post inside a post. X never nests them deeper.
+@derive(std.Json, Default)
+priv struct Quoted {
+    text: str = ""
+    user: TweetUser = TweetUser {}
+    entities: TweetLinks = TweetLinks {}
+    @std.Json(rename: "mediaDetails") media: Vec<TweetMedia> = []
+}
+
+@derive(std.Json, Default)
+priv struct TweetUser { name: str = "", screen_name: str = "", profile_image_url_https: str = "" }
+
+@derive(std.Json, Default)
+priv struct TweetLinks { urls: Vec<TweetLink> = [], media: Vec<TweetLink> = [] }
+
+@derive(std.Json, Default)
+priv struct TweetLink { url: str = "", expanded_url: str = "" }
+
+@derive(std.Json, Default)
+priv struct TweetMedia {
+    @std.Json(rename: "type") kind: str = ""
+    media_url_https: str = ""
+    ext_alt_text: Option<str> = .None
+    video_info: Option<TweetVideo> = .None
+}
+
+@derive(std.Json, Default)
+priv struct TweetVideo { duration_millis: u64 = 0, variants: Vec<TweetVariant> = [] }
+
+@derive(std.Json, Default)
+priv struct TweetVariant { bitrate: u64 = 0, content_type: str = "", url: str = "" }
+
+/// The preview X shows for a link.
+@derive(std.Json, Default)
+priv struct TweetCard { binding_values: CardValues = CardValues {} }
+
+@derive(std.Json, Default)
+priv struct CardValues {
+    title: CardValue = CardValue {}
+    description: CardValue = CardValue {}
+    photo_image_full_size_original: CardValue = CardValue {}
+    summary_photo_image_original: CardValue = CardValue {}
+    thumbnail_image_original: CardValue = CardValue {}
+}
+
+@derive(std.Json, Default)
+priv struct CardValue { string_value: str = "", image_value: CardImage = CardImage {} }
+
+@derive(std.Json, Default)
+priv struct CardImage { url: str = "" }
+
+@derive(std.Json, Default)
+priv struct TweetArticle { title: str = "", preview_text: str = "" }
+
+@derive(std.Json, Default)
+priv struct TweetNote { id: str = "" }
+
+/// A post from any site, ready to be stored.
+@derive(Eq, Show, Default)
+priv struct Post {
+    author: str = ""
+    handle: str = ""
+    avatar: str = ""
+    site: str = ""
+    /// `2026-12-23`, or nothing.
+    date: str = ""
+    words: str = ""
+    assets: Vec<Asset> = []
+}
+
+/// A video is not worth more than this to a library of references. X offers each in several sizes.
+const POST_VIDEO_BYTES: u64 = 45_000_000
+
+priv fn post_of(t: Tweet) -> Post {
+    let words = plain(t.text, t.entities)
+    let assets = assets_of(t.media)
+    if t.article is .Some(article) { words = join_words([words, article.title.clone(), article.preview_text.clone()]) }
+    if t.quoted_tweet is .Some(quoted) {
+        words = join_words([words, "Quoting ${quoted.user.name} (@${quoted.user.screen_name}): ${plain(quoted.text, quoted.entities)}"])
+        for asset in assets_of(quoted.media) { assets.push(asset.clone()) }
+    }
+    if assets.is_empty() && t.card is .Some(card) {
+        let v = card.binding_values.clone()
+        words = join_words([words, v.title.string_value.clone(), v.description.string_value.clone()])
+        for value in [v.photo_image_full_size_original, v.summary_photo_image_original, v.thumbnail_image_original] {
+            if !value.image_value.url.is_empty() {
+                assets.push(Asset { links: [value.image_value.url.clone()], caption: v.title.string_value.clone() })
+                break
+            }
+        }
+    }
+    assets.truncate(MAX_ASSETS)
+    Post {
+        author: t.user.name.clone()
+        handle: "@${t.user.screen_name}"
+        // `_normal` is 48 pixels wide.
+        avatar: t.user.profile_image_url_https.replace("_normal.", "_x96.")
+        site: "X"
+        date: if t.created_at.len() >= 10 && t.created_at.is_char_boundary(10) { t.created_at[..10].clone() } else { "" }
+        words
+        assets
+    }
+}
+
+priv fn join_words(parts: Vec<str>) -> str {
+    std.text.join([part.clone() for part in parts if !part.trim().is_empty()], "\n\n")
+}
+
+/// The text as people see it: full links instead of `t.co`, and none at all for the post's own media.
+priv fn plain(text: str, links: TweetLinks) -> str {
+    let words = text.clone()
+    for link in links.media { if !link.url.is_empty() { words = words.replace(link.url, "") } }
+    for link in links.urls { if !link.url.is_empty() { words = words.replace(link.url, link.expanded_url) } }
+    words.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").trim()
+}
+
+priv fn assets_of(media: Vec<TweetMedia>) -> Vec<Asset> {
+    let assets: Vec<Asset> = []
+    for m in media {
+        let caption = if m.ext_alt_text is .Some(alt) { alt.clone() } else { "" }
+        let pictures = larger(m.media_url_https)
+        let .Some(video) = m.video_info else {
+            assets.push(Asset { links: pictures, caption })
+            continue
+        }
+        let files = [v.clone() for v in video.variants
+                     if v.content_type == "video/mp4" && v.bitrate / 8 * video.duration_millis / 1000 <= POST_VIDEO_BYTES]
+        files.sort_by(|a, b| b.bitrate.cmp(a.bitrate))
+        assets.push(Asset {
+            links: [v.url.clone() for v in files], is_video: true, stills: pictures, caption
+            seconds: video.duration_millis.to_f64() / 1000.0
+        })
+    }
+    assets
+}
+
+/// Reads a post from X's embed, which is what X shows on other sites to anyone.
+priv fn read_tweet(view: View, id: str) -> Post needs { Page } fails { Problem } {
+    // A slow answer now and then never comes. Asking again is what a reader would do.
+    for wait in [12_000u64, 15_000u64] {
+        view.visit("https://platform.twitter.com/embed/Tweet.html?id=$id&dnt=true&lang=en")?
+        if view.wait_until(wait, HAS_POST)? { break }
+    }
+    let raw = view.script(READ_POST)?
+    if raw.is_empty() { fail .Because("X did not answer") }
+    if view.script(POST_STATUS)? == "404" { fail .Because("that post was deleted, or its author hides it") }
+    let tweet = std.json.decode<Tweet>(raw) catch { _ => fail .Because("X answered with something that is not a post") }
+    if tweet.kind != "Tweet" { fail .Because("X only shows that post to people who sign in") }
+    let post = post_of(tweet)
+    if tweet.note_tweet is .Some(_) { post.words = read_long_text(view, id, post) }
+    post
+}
+
+/// The embed only has the start of a long post. X's own page has all of it, though a visitor is not always let in.
+priv fn read_long_text(view: View, id: str, post: Post) -> str needs { Page } {
+    try {
+        view.visit("https://x.com/i/status/$id")?
+        let _ = view.wait_until(8_000, "String($PASSAGES.length > 0)")?
+        let passages = view.script("JSON.stringify($PASSAGES)")?
+        whole_of(post.words, (try std.json.decode<Vec<str>>(passages)).ok() ?? [])
+    } catch { Problem.Because(_) => post.words.clone() }
+}
+
+/// The texts of the posts on a page of X.
+const PASSAGES: str = "[...document.querySelectorAll('article [lang]')].map((el) => el.innerText)"
+
+/// The passage that goes on where `start` ends, or `start` if there is none. The page also holds replies.
+priv fn whole_of(start: str, passages: Vec<str>) -> str {
+    let opening = start[..start.floor_char_boundary(60)].clone()
+    for passage in passages { if passage.len() > start.len() && passage.trim().starts_with(opening) { return passage.trim() } }
+    start.clone()
+}
+
+/// Stores a post: its pictures and videos, and a card with its words and author.
+priv fn store_post(view: View, post: Post, link: str, out: str) -> library.Evidence
+    needs { Page } fails { Problem, image.Error, std.sys.IoError } {
+    let shelf = Shelf { out: out.clone(), from_: link.clone() }
+    // The best still of each asset, for the card.
+    let stills: Vec<str> = []
+    for asset in post.assets {
+        let before = shelf.kept.len()
+        if shelf.collect(asset)? { stills.push(shelf.kept[before].media.still.clone()) }
+    }
+    if post.words.is_empty() && shelf.kept.is_empty() { fail .Because("there was nothing in that post to store") }
+    if (try draw_card(view, post, stills, out)).ok() is .Some(card) {
+        shelf.keep(card, "", true)?
+        // The work itself comes first and the words about it second.
+        shelf.promote(1)
+    }
+    let face = if (try read_picture("$out/avatar", out)).ok() is .Some(picture) && keep_face(picture, out)? { FACE_FILE } else { "" }
+    let who = if post.handle.len() > 1 { "${post.author} (${post.handle})" } else { post.author.clone() }
+    shelf.close(library.Evidence {
+        form: "post"
+        title: headline(post)
+        summary: std.text.join([part.clone() for part in ["$who on ${post.site}", post.date.clone()] if !part.is_empty()], ", ")
+        author: who
+        face
+        text: post.words.clone()
+    })?
+}
+
+/// The first line of a post, cut at a word if it is long.
+priv fn headline(post: Post) -> str {
+    let line = post.words.trim().split("\n")[0].trim()
+    if line.is_empty() { return "Post by ${post.author}" }
+    if line.len() <= 110 { return line }
+    let short = line[..line.floor_char_boundary(110)].clone()
+    if (try std.text.rfind(short, " ")).ok() is .Some(space) { short = short[..space].clone() }
+    "$short…"
+}
+
+const CARD_WIDTH: f64 = 640.0
+
+/// Draws a post without the site around it. Everything in it comes from files, so this loads nothing from the web.
+priv fn draw_card(view: View, post: Post, stills: Vec<str>, out: str) -> image.Image
+    needs { Page } fails { Problem, image.Error, std.sys.IoError } {
+    let shown: Vec<str> = []
+    for still in stills { if shown.len() < 4 { shown.push(data_link(std.sys.Fs.read("$out/$still")?)) } }
+    let face = "$out/avatar"
+    let avatar = if !post.avatar.is_empty() && fetch(post.avatar, face, 2_000_000, 4_000) { data_link(std.sys.Fs.read(face)?) } else { "" }
+    view.show(card_html(post, avatar, shown), CARD_WIDTH, HEIGHT)
+    let _ = view.wait_until(3_000, "String([...document.images].every((i) => i.complete))")?
+    let height = std.num.parse_f64(view.script("String(document.body.getBoundingClientRect().height)")?) ?? HEIGHT
+    Web.set_size(view.window, objc.CgSize.new(CARD_WIDTH, std.f64.min(height, 2400.0)))
+    wait_for(300, || false)
+    view.photograph(out)?
+}
+
+priv fn data_link(bytes: [u8]) -> str {
+    let kind = if bytes.starts_with(b"\x89PNG") { "png" } else if bytes.starts_with(b"RIFF") { "webp" } else { "jpeg" }
+    "data:image/$kind;base64,${std.enc.base64_str(bytes, .Standard)}"
+}
+
+/// `avatar` and `pictures` are `data:` links. Everything else in a post is somebody's text, so it is escaped.
+priv fn card_html(post: Post, avatar: str, pictures: Vec<str>) -> str {
+    let grid = std.text.join(["<img src=\"$picture\">" for picture in pictures], "")
+    let face = if avatar.is_empty() { "" } else { "<img src=\"$avatar\">" }
+    let by = std.text.join([part.clone() for part in [post.handle.clone(), post.date.clone(), post.site.clone()] if part.len() > 1 || part == "X"], " · ")
+    let columns = if pictures.len() > 1 { "1fr 1fr" } else { "1fr" }
+    // Short posts are set large, like a quote.
+    let size = if pictures.is_empty() && post.words.len() < 200 { "28px/1.35" } else { "19px/1.5" }
+    """
+    <!doctype html><meta charset="utf-8"><style>
+    * { box-sizing: border-box; margin: 0 }
+    body { padding: 32px; background: #fff; color: #111; font: 15px/1.4 -apple-system, sans-serif }
+    header { display: flex; gap: 12px; align-items: center; margin-bottom: 20px }
+    header img { width: 48px; height: 48px; border-radius: 50% }
+    header b { display: block; font-size: 17px }
+    header span { color: #667 }
+    p { font: $size -apple-system, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere }
+    main { display: grid; gap: 6px; margin-top: 20px; border-radius: 14px; overflow: hidden; grid-template-columns: $columns }
+    main img { display: block; width: 100%; height: 100%; max-height: 900px; object-fit: cover }
+    main:empty { display: none }
+    </style><header>$face<div><b>${escape(post.author)}</b><span>${escape(by)}</span></div></header><p>${escape(post.words)}</p><main>$grid</main>
+    """
+}
+
+priv fn escape(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}

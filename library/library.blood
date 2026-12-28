@@ -1,0 +1,548 @@
+namespace library
+
+/// A claim older than this belongs to a worker that died. Longer than any capture may run.
+const CLAIM_EXPIRES_S: i64 = 180
+/// The most items a profile or the window reads.
+pub const EVERYTHING: i64 = 100_000
+
+@derive(Eq, Show)
+pub enum Error {
+    NotALink(str)
+    NotAnImage
+    NoSuchItem(i64)
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .NotALink(text) => if text.is_empty() { "Paste a link first" } else { "“$text” is not a web link" }
+        .NotAnImage => "That is not an image Magpie can read"
+        .NoSuchItem(id) => "There is no item $id"
+    }
+}
+
+/// A folder holding `library.db`, `taste.md` and `items/<id>/`. SQLite owns the records.
+/// A file's path is worked out from its item's id and never stored.
+@derive(Eq, Show)
+pub struct Library { pub root: str }
+
+@derive(Eq, Show)
+pub enum Source { Link(str), Image }
+
+@derive(Eq, Show)
+pub enum State { Queued, Capturing, Ready, Failed(str) }
+
+@derive(Eq, Show)
+pub struct Item {
+    pub id: i64
+    pub source: Source
+    /// Why the user saved it. Only the user writes this.
+    pub note: str
+    /// Written by an agent.
+    pub tags: Vec<str>
+    /// Written by an agent.
+    pub description: str
+    /// Unix seconds.
+    pub created_at: i64
+    pub state: State
+    /// How many captures have started. The files of an item only change when this does.
+    pub captures: i64
+    pub evidence: Evidence
+    /// Written by the model on this Mac, about `evidence`.
+    pub reading: Progress
+    /// The kind the user chose, which may be none. Nothing here until they do.
+    pub own_kind: Option<str> = .None
+    /// The tags the user wrote, which take the place of everyone else's.
+    pub own_tags: Option<Vec<str>> = .None
+}
+
+/// The heading of its reading, or what there is before that.
+pub fn Item.title(item: Item) -> str {
+    if item.reading is .Done(r) && !r.heading.is_empty() { return r.heading.clone() }
+    if !item.evidence.title.is_empty() { return item.evidence.title.clone() }
+    match item.source {
+        .Link(url) => url.replace("https://", "")
+        .Image => if item.note.is_empty() { "Image" } else { item.note.clone() }
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Added {
+    New(i64)
+    /// The link was already saved. A new note is added to the old one.
+    Existing(i64)
+}
+
+pub fn Added.id(a: Added) -> i64 { match a { .New(id) | .Existing(id) => id } }
+
+/// One claimed capture. The capture writes its `shot-<n>.jpg` files into `out`.
+@derive(Eq, Show)
+pub struct Job {
+    pub id: i64
+    pub source: Source
+    /// The image to read, for `Source.Image`.
+    pub original: str
+    pub out: str
+}
+
+@derive(Eq, Show)
+pub enum Ran { Nothing, Ready(i64), Failed { id: i64, reason: str } }
+
+@derive(sql.Row)
+priv struct Row {
+    id: i64
+    url: Option<str>
+    note: str
+    tags: str
+    description: str
+    created_at: i64
+    state: str
+    error: str
+    claims: i64
+    evidence: str
+    read_state: str
+    read_error: str
+    heading: str
+    read_kind: str
+    read_tags: str
+    keep: str
+    fault: str
+    own_kind: Option<str>
+    own_tags: Option<str>
+}
+
+priv fn Row.into_item(row: Row) -> Item {
+    Item {
+        id: row.id
+        source: match row.url { .Some(url) => .Link(url.clone()), .None => .Image }
+        note: row.note.clone()
+        tags: words_of(row.tags)
+        description: row.description.clone()
+        created_at: row.created_at
+        state: match row.state {
+            "queued" => .Queued
+            "capturing" => .Capturing
+            "ready" => .Ready
+            _ => .Failed(row.error.clone())
+        }
+        captures: row.claims
+        evidence: std.json.decode<Evidence>(row.evidence) ?? Evidence {}
+        reading: match row.read_state {
+            "done" => .Done(Reading {
+                heading: row.heading.clone(), kind: row.read_kind.clone(), tags: words_of(row.read_tags)
+                keep: row.keep.clone(), fault: row.fault.clone()
+            })
+            "reading" => .Reading
+            "failed" => .Failed(row.read_error.clone())
+            _ => .Waiting
+        }
+        own_kind: row.own_kind.clone()
+        own_tags: match row.own_tags { .Some(tags) => .Some(words_of(tags)), .None => .None }
+    }
+}
+
+pub fn migrations() -> Vec<sql.Migration> {
+    [sql.Migration {
+        version: 1
+        name: "items"
+        up: r"
+CREATE TABLE items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    url         TEXT UNIQUE,
+    note        TEXT NOT NULL,
+    tags        TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    created_at  INTEGER NOT NULL,
+    state       TEXT NOT NULL CHECK (state IN ('queued', 'capturing', 'ready', 'failed')),
+    error       TEXT NOT NULL DEFAULT '',
+    claimed_at  INTEGER NOT NULL DEFAULT 0,
+    claims      INTEGER NOT NULL DEFAULT 0,
+    evidence    TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX items_state ON items (state);
+CREATE VIRTUAL TABLE items_fts USING fts5 (
+    title, note, tags, description, url, fonts, body, tokenize = 'porter unicode61'
+);
+CREATE TABLE revision (n INTEGER NOT NULL);
+INSERT INTO revision (n) VALUES (0);
+CREATE TRIGGER items_added AFTER INSERT ON items BEGIN UPDATE revision SET n = n + 1; END;
+CREATE TRIGGER items_changed AFTER UPDATE ON items BEGIN UPDATE revision SET n = n + 1; END;
+CREATE TRIGGER items_removed AFTER DELETE ON items BEGIN UPDATE revision SET n = n + 1; END;
+"
+    }, sql.Migration {
+        version: 2
+        name: "readings"
+        // An item without a row here has not been read, which is how older items get their turn.
+        up: r"
+CREATE TABLE readings (
+    item       INTEGER PRIMARY KEY,
+    capture    INTEGER NOT NULL,
+    state      TEXT NOT NULL CHECK (state IN ('reading', 'done', 'failed')),
+    claimed_at INTEGER NOT NULL,
+    error      TEXT NOT NULL DEFAULT '',
+    heading    TEXT NOT NULL DEFAULT '',
+    kind       TEXT NOT NULL DEFAULT '',
+    tags       TEXT NOT NULL DEFAULT '',
+    keep       TEXT NOT NULL DEFAULT '',
+    fault      TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE reader (away TEXT NOT NULL);
+INSERT INTO reader (away) VALUES ('');
+CREATE VIEW shelf AS
+SELECT items.id, items.url, items.note, items.tags, items.description, items.created_at, items.state, items.error,
+       items.claims, items.evidence,
+       coalesce(readings.state, 'waiting') AS read_state, coalesce(readings.error, '') AS read_error,
+       coalesce(readings.heading, '') AS heading, coalesce(readings.kind, '') AS kind,
+       coalesce(readings.tags, '') AS read_tags, coalesce(readings.keep, '') AS keep,
+       coalesce(readings.fault, '') AS fault
+FROM items LEFT JOIN readings ON readings.item = items.id;
+CREATE TRIGGER readings_added AFTER INSERT ON readings BEGIN UPDATE revision SET n = n + 1; END;
+CREATE TRIGGER readings_changed AFTER UPDATE ON readings BEGIN UPDATE revision SET n = n + 1; END;
+CREATE TRIGGER readings_removed AFTER DELETE ON readings BEGIN UPDATE revision SET n = n + 1; END;
+CREATE TRIGGER reader_changed AFTER UPDATE ON reader BEGIN UPDATE revision SET n = n + 1; END;
+"
+    }, sql.Migration {
+        version: 3
+        name: "corrections"
+        // NULL leaves it to the reading. An empty text means the user wants none.
+        up: r"
+CREATE TABLE corrections (
+    item INTEGER PRIMARY KEY,
+    kind TEXT,
+    tags TEXT
+);
+CREATE TRIGGER corrections_added AFTER INSERT ON corrections BEGIN UPDATE revision SET n = n + 1; END;
+CREATE TRIGGER corrections_changed AFTER UPDATE ON corrections BEGIN UPDATE revision SET n = n + 1; END;
+CREATE TRIGGER corrections_removed AFTER DELETE ON corrections BEGIN UPDATE revision SET n = n + 1; END;
+DROP VIEW shelf;
+CREATE VIEW shelf AS
+SELECT items.id, items.url, items.note, items.tags, items.description, items.created_at, items.state, items.error,
+       items.claims, items.evidence,
+       coalesce(readings.state, 'waiting') AS read_state, coalesce(readings.error, '') AS read_error,
+       coalesce(readings.heading, '') AS heading, coalesce(readings.kind, '') AS read_kind,
+       coalesce(readings.tags, '') AS read_tags, coalesce(readings.keep, '') AS keep,
+       coalesce(readings.fault, '') AS fault,
+       corrections.kind AS own_kind, corrections.tags AS own_tags,
+       coalesce(corrections.kind, readings.kind, '') AS kind,
+       coalesce(corrections.tags, items.tags || ' ' || coalesce(readings.tags, '')) AS every_tag
+FROM items LEFT JOIN readings ON readings.item = items.id LEFT JOIN corrections ON corrections.item = items.id;
+"
+    }]
+}
+
+/// Grows with every change to an item, whichever process made it.
+pub fn revision() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT n FROM revision".scalar<i64>()? }
+
+pub fn Library.item_dir(l: Library, id: i64) -> str { "${l.root}/items/$id" }
+pub fn Library.shot(l: Library, id: i64, index: u64) -> str { "${l.item_dir(id)}/shot-$index.jpg" }
+pub fn Library.file(l: Library, id: i64, name: str) -> str { "${l.item_dir(id)}/$name" }
+/// The picture that stands for an item, if it has one.
+pub fn Library.cover(l: Library, item: Item) -> Option<str> {
+    let pictures = l.pictures(item)
+    if pictures.is_empty() { .None } else { .Some(pictures[0].clone()) }
+}
+/// Every picture of an item, the most telling first: stills and key frames for a video, never the video itself.
+/// Newer captures list them in `media`, and their shots are smaller copies of the same pictures.
+pub fn Library.pictures(l: Library, item: Item) -> Vec<str> {
+    if item.evidence.media.is_empty() { return [l.shot(item.id, index) for index in 0..item.evidence.shots] }
+    [l.file(item.id, media.still) for media in item.evidence.media]
+}
+pub fn Library.taste_path(l: Library) -> str { "${l.root}/taste.md" }
+priv fn Library.original(l: Library, id: i64) -> str { "${l.item_dir(id)}/original" }
+
+/// Queues a link and returns at once. The capture happens later, in `run_next`.
+pub fn Library.add_link(l: Library, pasted: str, note: str) -> Added
+    needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
+    let url = clean_link(pasted)?
+    let why = note.trim()
+    let now = now_s()
+    let added = sql"INSERT INTO items (url, note, created_at, state) VALUES ($url, $why, $now, 'queued')
+                    ON CONFLICT (url) DO NOTHING RETURNING id".returning_opt<Id>()?
+    if added is .Some(row) {
+        reindex(l, row.id)?
+        return .New(row.id)
+    }
+    let id = sql"SELECT id FROM items WHERE url = $url".scalar<i64>()?
+    let old = l.get(id)?.note
+    if !why.is_empty() && !old.contains(why) {
+        l.set_note(id, if old.is_empty() { why } else { "$old\n$why" })?
+    }
+    .Existing(id)
+}
+
+@derive(sql.Row, Copy)
+priv struct Id { id: i64 }
+
+/// Queues an image. Its bytes are on disk before the row is visible to a worker.
+pub fn Library.add_image(l: Library, bytes: Vec<u8>, note: str) -> Added
+    needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError, Error } {
+    if !looks_like_image(bytes) { fail .NotAnImage }
+    let why = note.trim()
+    let now = now_s()
+    // `capturing` with a fresh claim keeps workers away until the file is written.
+    let id = sql"INSERT INTO items (note, created_at, state, claimed_at)
+                 VALUES ($why, $now, 'capturing', $now) RETURNING id".returning_one<Id>()?.id
+    std.sys.Fs.make_dir_all(l.item_dir(id))?
+    std.sys.Fs.write(l.original(id), bytes)?
+    l.retry(id)?
+    .New(id)
+}
+
+priv fn looks_like_image(b: [u8]) -> bool {
+    b.starts_with(b"\x89PNG") || b.starts_with(b"\xff\xd8\xff") || b.starts_with(b"GIF8")
+        || (b.len() > 12 && b.starts_with(b"RIFF") && b[8..12].eq(b"WEBP"))
+}
+
+pub fn Library.get(l: Library, id: i64) -> Item needs { sql.Db } fails { sql.Error, Error } {
+    let row = sql"SELECT * FROM shelf WHERE id = $id".query_opt<Row>()?
+    if row is .Some(found) { found.into_item() } else { fail .NoSuchItem(id) }
+}
+
+/// The item this link was saved as, if it was.
+pub fn Library.saved(l: Library, pasted: str) -> Option<Item> needs { sql.Db } fails { sql.Error, Error } {
+    let url = clean_link(pasted)?
+    let row = sql"SELECT * FROM shelf WHERE url = $url".query_opt<Row>()?
+    if row is .Some(found) { .Some(found.into_item()) } else { .None }
+}
+
+/// How many items there are.
+pub fn size() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM items".scalar<i64>()? }
+
+/// Best matches first, or the newest items for an empty query. Prefers items that match every word.
+pub fn Library.search(l: Library, query: str, limit: i64, only: Filter = Filter {}) -> Vec<Item>
+    needs { sql.Db } fails { sql.Error } {
+    if query.trim().is_empty() {
+        let rows = sql"SELECT * FROM shelf WHERE ${passes(only)} ORDER BY id DESC LIMIT $limit".query_as<Row>()?
+        return [row.into_item() for row in rows]
+    }
+    let words = search_words(query)
+    if words.is_empty() { return [] }
+    let prefixes = ["\"$word\"*" for word in words]
+    let every = matching([std.text.join(prefixes, " AND ")], words, limit, only)?
+    if !every.is_empty() || words.len() == 1 { every } else { matching(prefixes, words, limit, only)? }
+}
+
+/// The filter as a condition on `shelf`. Tags are stored as words between spaces.
+priv fn passes(only: Filter) -> sql.Query {
+    let condition = sql"(${only.kind} = '' OR kind = ${only.kind})"
+    for tag in only.tags {
+        let word = " ${clean_tag(tag)} "
+        condition = sql"$condition AND instr(' ' || every_tag || ' ', $word) > 0"
+    }
+    condition
+}
+
+/// Lowercase words of letters and digits only, so nothing the user types is read as search syntax.
+priv fn search_words(query: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let word = ""
+    for c in std.text.ascii_lower_str(query).chars() {
+        let part = c > 127 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
+        if part {
+            word.push_char(c)
+        } else if !word.is_empty() {
+            words.push(word)
+            word = ""
+        }
+    }
+    if !word.is_empty() { words.push(word) }
+    words
+}
+
+@derive(Copy)
+priv struct Match { score: i64, at: u64 }
+
+/// Items that fit any of the expressions: the index finds them and `relevance` orders them.
+/// Blood's fts5 has neither `OR` nor `bm25`, so both happen here.
+priv fn matching(expressions: Vec<str>, words: Vec<str>, limit: i64, only: Filter) -> Vec<Item>
+    needs { sql.Db } fails { sql.Error } {
+    let items: Vec<Item> = []
+    let seen: Vec<i64> = []
+    for expression in expressions {
+        let rows = sql"SELECT * FROM shelf
+                       WHERE id IN (SELECT rowid FROM items_fts WHERE items_fts MATCH $expression)
+                         AND ${passes(only)}".query_as<Row>()?
+        for row in rows {
+            if !seen.contains(row.id) {
+                seen.push(row.id)
+                items.push(row.into_item())
+            }
+        }
+    }
+    let matches = [Match { score: relevance(items[at], words), at } for at in 0..items.len()]
+    matches.sort_by(|a, b| if a.score == b.score { items[b.at].id.cmp(items[a.at].id) } else { b.score.cmp(a.score) })
+    matches.truncate(if limit > 0 { limit.to_u64() } else { 0 })
+    [items[m.at].clone() for m in matches]
+}
+
+/// How well an item fits. The user's note and tags outrank an agent's words however many of those match, and an
+/// agent's outrank the reading's and the page's. A match only in the page's own text counts for nothing.
+priv fn relevance(item: Item, words: Vec<str>) -> i64 {
+    let r = item.read() ?? Reading {}
+    let e = item.evidence
+    let agents = if item.own_tags is .Some(_) { [] } else { item.tags.clone() }
+    let read = if item.own_tags is .Some(_) { [] } else { r.tags.clone() }
+    let fields: Vec<(str, i64)> = [
+        (item.note.clone(), 10_000)
+        (std.text.join(item.own_tags ?? [], " "), 9_000)
+        (std.text.join(agents, " "), 200)
+        (item.description.clone(), 150)
+        (r.heading.clone(), 10)
+        (std.text.join(read, " "), 8)
+        (item.kind(), 8)
+        (e.title.clone(), 6)
+        (match item.source { .Link(link) => link.clone(), .Image => "" }, 4)
+        (e.author.clone(), 4)
+        (std.text.join([font.family.clone() for font in e.fonts], " "), 4)
+        (r.keep.clone(), 2)
+    ]
+    let score = 0
+    for (text, weight) in fields {
+        let has = search_words(text)
+        for word in words { score += weight * closeness(has, stem(word)) }
+    }
+    score
+}
+
+/// 2 for a whole word, 1 for the start of one, so that `art` finds `art` before `article` and never `smart`.
+priv fn closeness(has: Vec<str>, wanted: str) -> i64 {
+    let best = 0
+    for word in has {
+        if stem(word) == wanted { return 2 }
+        if word.starts_with(wanted) { best = 1 }
+    }
+    best
+}
+
+/// `icons` and `icon` are the same word. The index does the same, only for more endings.
+priv fn stem(word: str) -> str {
+    if word.len() > 3 && word.ends_with("s") && !word.ends_with("ss") { word[..word.len() - 1].clone() } else { word.clone() }
+}
+
+pub fn Library.set_note(l: Library, id: i64, note: str) needs { sql.Db } fails { sql.Error, Error } {
+    let text = note.trim()
+    found(id, sql"UPDATE items SET note = $text WHERE id = $id".exec()?)?
+    reindex(l, id)?
+}
+
+/// The user's kind for an item, or none. Reading and capturing again leave it alone.
+pub fn Library.set_kind(l: Library, id: i64, kind: str) needs { sql.Db } fails { sql.Error, Error } {
+    let known = if kinds().contains(kind) { kind.clone() } else { "" }
+    found(id, sql"INSERT INTO corrections (item, kind) SELECT id, $known FROM items WHERE id = $id
+                  ON CONFLICT (item) DO UPDATE SET kind = excluded.kind".exec()?)?
+    reindex(l, id)?
+}
+
+/// The user's tags for an item, in their order. No tags is an answer too. They stay like the kind does.
+pub fn Library.set_tags(l: Library, id: i64, tags: Vec<str>) needs { sql.Db } fails { sql.Error, Error } {
+    let joined = std.text.join(clean_tags(tags), " ")
+    found(id, sql"INSERT INTO corrections (item, tags) SELECT id, $joined FROM items WHERE id = $id
+                  ON CONFLICT (item) DO UPDATE SET tags = excluded.tags".exec()?)?
+    reindex(l, id)?
+}
+
+/// The agent's reading of an item. Replaces any earlier one and never touches the user's note or tags.
+pub fn Library.annotate(l: Library, id: i64, tags: Vec<str>, description: str)
+    needs { sql.Db } fails { sql.Error, Error } {
+    let clean = clean_tags(tags)
+    clean.sort()
+    let joined = std.text.join(clean, " ")
+    let text = description.trim()
+    found(id, sql"UPDATE items SET tags = $joined, description = $text WHERE id = $id".exec()?)?
+    reindex(l, id)?
+}
+
+/// Puts an item back in the queue, whatever happened to it before.
+pub fn Library.retry(l: Library, id: i64) needs { sql.Db } fails { sql.Error, Error } {
+    found(id, sql"UPDATE items SET state = 'queued', error = '', claimed_at = 0 WHERE id = $id".exec()?)?
+}
+
+pub fn Library.delete(l: Library, id: i64)
+    needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError, Error } {
+    let _ = sql"DELETE FROM items_fts WHERE rowid = $id".exec()?
+    let _ = sql"DELETE FROM readings WHERE item = $id".exec()?
+    let _ = sql"DELETE FROM corrections WHERE item = $id".exec()?
+    found(id, sql"DELETE FROM items WHERE id = $id".exec()?)?
+    std.sys.Fs.remove_tree(l.item_dir(id))?
+}
+
+priv fn found(id: i64, changed: i64) fails { Error } { if changed == 0 { fail .NoSuchItem(id) } }
+
+/// The only writer of the search index. Runs after any change to an item's words.
+priv fn reindex(l: Library, id: i64) needs { sql.Db } fails { sql.Error, Error } {
+    let item = l.get(id)?
+    let e = item.evidence
+    let r = item.read() ?? Reading {}
+    let title = "${r.heading}\n${e.title}\n${e.author}"
+    let url = match item.source { .Link(link) => link.clone(), .Image => "" }
+    let tags = "${item.kind()} ${std.text.join(item.all_tags(), " ")}"
+    let description = "${item.description}\n${r.keep}"
+    let fonts = std.text.join([font.family.clone() for font in e.fonts], " ")
+    let body = "${e.summary}\n${e.text}"
+    let _ = sql"DELETE FROM items_fts WHERE rowid = $id".exec()?
+    let _ = sql"INSERT INTO items_fts (rowid, title, note, tags, description, url, fonts, body)
+                VALUES ($id, $title, ${item.note}, $tags, $description, $url, $fonts, $body)".exec()?
+}
+
+@derive(sql.Row)
+priv struct Claim { id: i64, claims: i64, url: Option<str> }
+
+/// Claims the oldest waiting item, captures it and records how that went.
+pub fn Library.run_next(l: Library, capture: Job -> Result<Evidence, str>) -> Ran
+    needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError, Error } {
+    let now = now_s()
+    let expired = now - CLAIM_EXPIRES_S
+    let claimed = sql"UPDATE items SET state = 'capturing', claimed_at = $now, claims = claims + 1
+                      WHERE id = (SELECT id FROM items
+                                  WHERE state = 'queued' OR (state = 'capturing' AND claimed_at < $expired)
+                                  ORDER BY id LIMIT 1)
+                      RETURNING id, claims, url".returning_opt<Claim>()?
+    let .Some(claim) = claimed else { return .Nothing }
+    let id = claim.id
+    // Beside `items/`, so moving the shots into place is a rename.
+    let out = "${l.root}/capture-$id-${claim.claims}"
+    std.sys.Fs.make_dir_all(out)?
+    defer std.sys.Fs.remove_tree(out)?
+    let source: Source = match claim.url { .Some(url) => .Link(url.clone()), .None => .Image }
+    let outcome = capture(Job { id, source, original: l.original(id), out: out.clone() })
+    match move outcome {
+        .Ok(evidence) => {
+            publish(l, claim, out, evidence)?
+            .Ready(id)
+        }
+        .Err(reason) => {
+            let _ = sql"UPDATE items SET state = 'failed', error = $reason
+                        WHERE id = $id AND claims = ${claim.claims} AND state = 'capturing'".exec()?
+            .Failed { id, reason }
+        }
+    }
+}
+
+/// Moves the shots into place and marks the item ready, unless another worker has taken over the claim.
+priv fn publish(l: Library, claim: Claim, out: str, evidence: Evidence)
+    needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError, Error } {
+    let id = claim.id
+    let mine = sql"SELECT count(*) FROM items
+                   WHERE id = $id AND claims = ${claim.claims} AND state = 'capturing'".scalar<i64>()?
+    if mine == 0 { return }
+    std.sys.Fs.make_dir_all(l.item_dir(id))?
+    for index in 0..evidence.shots {
+        std.sys.Fs.rename("$out/shot-$index.jpg", l.shot(id, index))?
+    }
+    let moved: Vec<str> = []
+    for media in evidence.media {
+        for name in [media.file.clone(), media.still.clone()] {
+            if moved.contains(name) || name.starts_with("shot-") { continue }
+            std.sys.Fs.rename("$out/$name", l.file(id, name))?
+            moved.push(name.clone())
+        }
+    }
+    if !evidence.face.is_empty() { std.sys.Fs.rename("$out/${evidence.face}", l.file(id, evidence.face))? }
+    let json = std.json.encode(evidence)
+    let _ = sql"UPDATE items SET state = 'ready', error = '', evidence = $json
+                WHERE id = $id AND claims = ${claim.claims}".exec()?
+    // The old reading was about the old files.
+    let _ = sql"DELETE FROM readings WHERE item = $id".exec()?
+    reindex(l, id)?
+}
+
+priv fn now_s() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }

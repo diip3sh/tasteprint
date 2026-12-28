@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdfcf8"/><stop offset="1" stop-color="#e9e6dd"/></linearGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3f6fd8"/><stop offset="1" stop-color="#1c3f94"/></linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#paper)"/>
+  <!-- tail -->
+  <path d="M452 640 L214 806 Q196 820 212 834 Q222 842 238 836 L540 706 Z" fill="#17171a"/>
+  <!-- body -->
+  <path d="M600 262 C704 262 764 336 758 430 C750 580 640 716 496 716 C424 716 388 668 404 604 C424 520 500 482 508 392 C514 312 544 262 600 262 Z" fill="#17171a"/>
+  <!-- belly -->
+  <path d="M752 470 C732 596 630 712 500 715 C556 670 560 610 612 556 C656 512 712 510 752 470 Z" fill="#ffffff"/>
+  <!-- wing -->
+  <path d="M520 462 C590 470 622 520 596 580 C566 648 480 684 392 700 C412 610 470 560 520 462 Z" fill="url(#wing)"/>
+  <!-- beak -->
+  <path d="M716 326 L846 372 L730 418 Z" fill="#17171a"/>
+  <circle cx="668" cy="354" r="17" fill="#ffffff"/>
+</svg>

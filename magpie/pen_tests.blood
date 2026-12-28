@@ -1,0 +1,64 @@
+namespace magpie
+
+priv fn type_in(mut p: Pen, text: str) { p.write(.Put { text: text.clone() }) }
+
+test "what is typed takes the place of what is selected" {
+    let p = Pen.at_end("hero section")
+    type_in(mut p, "!")
+    assert p.text == "hero section!"
+    p.write(.Word { at: 6 })
+    assert p.selected() == "section"
+    type_in(mut p, "title")
+    assert p.text == "hero title!"
+    assert p.caret == 10 && p.anchor == 10
+    p.write(.All)
+    type_in(mut p, "a\r\nb")
+    assert p.text == "a\nb"
+}
+
+test "the caret never stands inside a letter" {
+    let p = Pen.at_end("héro")
+    // The second byte of the é.
+    p.write(.Caret { at: 2, extend: false })
+    assert p.caret == 1 || p.caret == 3
+    p.write(.Caret { at: 3, extend: false })
+    p.write(.Erase { unit: .Grapheme, right: false })
+    assert p.text == "hro"
+    p.write(.Erase { unit: .Grapheme, right: true })
+    assert p.text == "ho"
+}
+
+test "undo takes back a word at a time, and redo puts it back" {
+    let p = Pen.at_end("")
+    for letter in ["b", "i", "g", " ", "t", "y", "p", "e"] { type_in(mut p, letter) }
+    assert p.text == "big type"
+    p.write(.Undo)
+    assert p.text == "big"
+    p.write(.Undo)
+    assert p.text == ""
+    p.write(.Undo)
+    assert p.text == ""
+    p.write(.Redo)
+    p.write(.Redo)
+    assert p.text == "big type"
+    p.write(.All)
+    p.write(.Erase { unit: .Grapheme, right: false })
+    assert p.text == ""
+    p.write(.Undo)
+    assert p.text == "big type"
+    // After something new there is nothing to put back.
+    type_in(mut p, "!")
+    p.write(.Redo)
+    assert p.text == "big type!"
+}
+
+test "letters that are not final are shown and not kept" {
+    let p = Pen.at_end("caf")
+    p.write(.Mark { text: "´" })
+    assert p.shown() == "caf´"
+    assert p.text == "caf"
+    type_in(mut p, "é")
+    assert p.text == "café" && p.marks.is_empty()
+    p.write(.Caret { at: 0, extend: true })
+    assert p.selected() == "café"
+}

@@ -1,0 +1,187 @@
+namespace library
+
+priv fn shelf() -> Library { Library { root: "/magpie" } }
+
+priv fn page(title: str, text: str, font: str) -> Evidence {
+    Evidence { title: title.clone(), text: text.clone(), fonts: [FontUse { family: font.clone(), weights: [], percent: 100.0 }] }
+}
+
+priv fn one_shot(job: Job) -> Result<Evidence, str> needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.write("${job.out}/shot-0.jpg", b"new")?
+        .Ok(Evidence { shots: 1, ..page("Linear", "Plan and build", "Inter") })
+    } catch { std.sys.IoError { path, .. } => .Err("cannot write $path") }
+}
+
+/// Runs the next capture with `one_shot`.
+priv fn capture_next() -> Ran needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError, Error } {
+    shelf().run_next({ job => one_shot(job) })?
+}
+
+test "a saved link is captured and searchable" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = shelf().add_link("linear.app", "love how the card settles")?.id()
+        assert shelf().get(id)?.state == .Queued
+        assert capture_next()? == .Ready(id)
+        assert std.sys.Fs.exists(shelf().shot(id, 0))?
+        for query in ["settles", "linear", "inter", "build", "SETT", "card nonsense"] {
+            let hits = shelf().search(query, 10)?
+            assert hits.len() == 1
+        }
+        assert shelf().search("nonsense", 10)?.is_empty()
+        assert shelf().search("\"*(", 10)?.is_empty()
+        assert capture_next()? == .Nothing
+    }
+}
+
+test "the same page is saved once and keeps both notes" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let first = shelf().add_link("https://example.com/a?id=1&utm_source=x", "first")?
+        let second = shelf().add_link("https://example.com/a?id=1", "second")?
+        assert second == .Existing(first.id())
+        assert (shelf().saved("example.com/a?id=1") ?? .None) is .Some(_)
+        assert (shelf().saved("example.com/b") ?? .None) is .None
+        assert size()? == 1
+        assert shelf().get(first.id())?.note == "first\nsecond"
+        assert shelf().search("second", 10)?.len() == 1
+    }
+}
+
+test "only web links are accepted" {
+    for bad in ["", "hello", "file:///etc/passwd", "javascript:alert(1)", "two words.com"] {
+        assert (try clean_link(bad)) is .Err(_)
+    }
+    assert clean_link(" example.com ")? == "https://example.com/"
+    assert clean_link("http://localhost:3000/x")? == "http://localhost:3000/x"
+    assert clean_link("localhost:3000")? == "https://localhost:3000/"
+    assert clean_link("https://a.com/p?a=b&fbclid=1&c=d#top")? == "https://a.com/p?a=b&c=d#top"
+    assert site("https://www.linear.app/x") == "linear.app"
+}
+
+test "a failed capture says why and can be retried" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = shelf().add_link("example.com", "")?.id()
+        let ran = shelf().run_next({ _ => .Err("the site answered 403") })?
+        assert ran == .Failed { id, reason: "the site answered 403" }
+        assert shelf().get(id)?.state == .Failed("the site answered 403")
+        assert capture_next()? == .Nothing
+        shelf().retry(id)?
+        assert capture_next()? == .Ready(id)
+    }
+}
+
+test "a failed recapture keeps the last good one" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = shelf().add_link("example.com", "")?.id()
+        let _ = capture_next()?
+        shelf().retry(id)?
+        let _ = shelf().run_next({ _ => .Err("offline") })?
+        assert shelf().get(id)?.evidence.title == "Linear"
+        assert std.sys.Fs.exists(shelf().shot(id, 0))?
+    }
+}
+
+test "a dead worker's item is picked up again and its late result is ignored" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = shelf().add_link("example.com", "")?.id()
+        let _ = shelf().run_next({ _ =>
+            // Another worker finds nothing while the claim is fresh, and takes over once it expires.
+            let early = capture_next() ?? .Nothing
+            let _ = sql"UPDATE items SET claimed_at = 0".exec() ?? 0
+            let late = capture_next() ?? .Nothing
+            if early == .Nothing && late == .Ready(id) { .Ok(page("Late", "", "")) } else { .Err("claims are broken") }
+        })?
+        assert shelf().get(id)?.evidence.title == "Linear"
+        assert shelf().get(id)?.state == .Ready
+    }
+}
+
+test "images are checked, stored and queued" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let refused: Option<Added> = try shelf().add_image(b"hello", "")
+        assert refused is .None
+        let id = shelf().add_image(b"\x89PNG....", "nice grid")?.id()
+        let seen = shelf().run_next({ job =>
+            if job.source == .Image && (std.sys.Fs.exists(job.original) ?? false) { .Ok(Evidence {}) } else { .Err("no file") }
+        })?
+        assert seen == .Ready(id)
+        assert shelf().get(id)?.title() == "nice grid"
+    }
+}
+
+test "annotating never changes the note" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = shelf().add_link("example.com", "mine")?.id()
+        shelf().annotate(id, ["Pricing Page", "pricing page ", ""], "A pricing page")?
+        let item = shelf().get(id)?
+        assert item.note == "mine"
+        assert item.tags == ["pricing-page"]
+        assert shelf().search("pricing", 10)?.len() == 1
+        let missing: Option<()> = try shelf().annotate(99, [], "")
+        assert missing is .None
+    }
+}
+
+test "the profile counts items and carries the user's own words" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        for link in ["a.com", "b.com", "c.com"] {
+            let _ = shelf().add_link(link, "")?
+            let font = if link == "c.com" { "Söhne" } else { "Inter" }
+            let _ = shelf().run_next({ _ => .Ok(page("x", "", font)) })?
+        }
+        std.sys.Fs.make_dir_all("/magpie")?
+        std.sys.write_text(shelf().taste_path(), TASTE_TEMPLATE)?
+        assert shelf().profile()?.own_words == ""
+        std.sys.write_text(shelf().taste_path(), "Quiet.\n")?
+        let profile = shelf().profile()?
+        assert profile.own_words == "Quiet."
+        assert profile.fonts == [Count { value: "Inter", items: 2 }, Count { value: "Söhne", items: 1 }]
+    }
+}
+
+test "deleting removes the files and the search entry" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = shelf().add_link("example.com", "gone")?.id()
+        let _ = capture_next()?
+        let before = revision()?
+        shelf().delete(id)?
+        assert revision()? > before
+        assert !std.sys.Fs.exists(shelf().item_dir(id))?
+        assert shelf().search("gone", 10)?.is_empty()
+        let gone: Option<Item> = try shelf().get(id)
+        assert gone is .None
+    }
+}
+
+test "a match in the note comes before a match in the link, and any word is better than nothing" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let noted = shelf().add_link("example.com/a", "a calm pricing table")?.id()
+        let linked = shelf().add_link("example.com/pricing", "")?.id()
+        assert [item.id for item in shelf().search("pricing", 10)?] == [noted, linked]
+        assert [item.id for item in shelf().search("pricing", 1)?] == [noted]
+        assert [item.id for item in shelf().search("calm pricing", 10)?] == [noted]
+        assert [item.id for item in shelf().search("pricing zebra", 10)?] == [noted, linked]
+    }
+}
+
+test "evidence written before media existed still reads" {
+    let old = std.json.decode<Evidence>("{\"title\":\"Linear\",\"shots\":2}")?
+    assert old.title == "Linear"
+    assert old.media.is_empty() && old.face.is_empty()
+}
+
+test "an item's media files move in with it, and the first one is its cover" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = shelf().add_link("example.com/post", "")?.id()
+        let ran = shelf().run_next({ job =>
+            for name in ["media-0.mp4", "media-0.jpg", "face.png"] { let _ = try std.sys.Fs.write("${job.out}/$name", b"x") }
+            .Ok(Evidence { media: [Media { file: "media-0.mp4", kind: "video", still: "media-0.jpg" }], face: "face.png" })
+        })?
+        assert ran == .Ready(id)
+        assert std.sys.Fs.exists(shelf().file(id, "media-0.mp4"))?
+        assert shelf().cover(shelf().get(id)?) == .Some(shelf().file(id, "media-0.jpg"))
+        // Whoever made it is no picture of it.
+        assert std.sys.Fs.exists(shelf().file(id, shelf().get(id)?.evidence.face))?
+        assert shelf().pictures(shelf().get(id)?).len() == 1
+    }
+}

@@ -1,0 +1,13 @@
+.blood/
+build/
+.DS_Store
+
+# Other people's sites and work, and screenshots of them. They stay on the Mac they were made on.
+/design/app/
+/design/proof/
+/design/refs/
+/design/stills/
+/design/references.html
+/design/mock/*
+!/design/mock/icons/
+/design/mock/icons/proposed/

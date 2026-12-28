@@ -1,0 +1,151 @@
+namespace capture
+
+/// Time for entrance animations and late images, once after loading and then after each scroll.
+const SETTLE_AFTER_LOAD_MS: u64 = 2_500
+const SETTLE_AFTER_SCROLL_MS: u64 = 700
+
+@derive(std.Json)
+priv struct Stop { top: i64, caption: str }
+
+@derive(std.Json)
+priv struct Stops { stops: Vec<Stop>, height: i64 }
+
+/// Finds out what a link holds and stores that. Fails with a reason the user can read.
+/// Needs the main thread, and may only run once in a process.
+priv fn render(url: str, out: str) -> library.Evidence needs { Page } fails { Problem, std.sys.IoError, image.Error } {
+    let view = View.open()?
+    let evidence = render_in(view, url, out)?
+    // Without a picture of its author, the icon of the site says where it is from.
+    if evidence.face.is_empty() { evidence.face = find_face(view, url, evidence.form == "page", out) }
+    evidence
+}
+
+priv fn render_in(view: View, url: str, out: str) -> library.Evidence needs { Page } fails { Problem, std.sys.IoError, image.Error } {
+    if store(view, place(url), url, out)? is .Some(evidence) { return evidence.clone() }
+    view.visit(url)?
+    let seen = if embed_of(url) is .Some(embed) { look_at_post(view, embed)? }
+        else if place(url) is .Piece(known) { look_for_piece(view, known == "post", false)? }
+        else { look(view, false)? }
+    // Short links and shared links lead somewhere else, which may be a place Magpie knows.
+    let landed = place(seen.link)
+    if landed != place(url) && store(view, landed, seen.link, out)? is .Some(evidence) { return evidence.clone() }
+    if is_wall(seen, url) { fail .Because("the site only shows that to people who sign in") }
+    let form = if landed is .Piece(known) { known.clone() } else if landed is .Film { .. } { "video" } else { seen.form.clone() }
+    if !form.is_empty() {
+        // Some sites give search engines another title than they give people.
+        if described(seen.link) is .Some(about) && ask(about, out) is .Some(more) {
+            if !more.title.trim().is_empty() { seen.title = more.title.trim() }
+            if !more.author_name.is_empty() { seen.author = more.author_name.clone() }
+        }
+        if store_piece(view, seen, form, url, out)? is .Some(evidence) { return evidence.clone() }
+        if seen.asks_login { fail .Because("the site only shows that to people who sign in") }
+        if form == "post" { fail .Because("the site does not show that post to visitors") }
+        // Drawing a card may have replaced the page.
+        view.visit(url)?
+    }
+    draw_page(view, url, out)?
+}
+
+/// Stores what has a way of its own. `.None` if the page itself has to be loaded.
+priv fn store(view: View, found: Place, link: str, out: str) -> Option<library.Evidence>
+    needs { Page } fails { Problem, std.sys.IoError, image.Error } {
+    match found {
+        .Post(id) => .Some(store_post(view, read_tweet(view, id)?, link, out)?)
+        .Film { about, stills, frames } => store_film(about, stills, frames, link, out)?
+        .Canvas(sheet) => .Some(store_canvas(view, sheet, link, out)?)
+        .File => store_file(link, out)?
+        .Piece(_) | .Page => .None
+    }
+}
+
+/// Draws the loaded page section by section, without what the site puts in front of it, and reads its design.
+priv fn draw_page(view: View, link: str, out: str) -> library.Evidence needs { Page } fails { Problem, std.sys.IoError, image.Error } {
+    wait_for(SETTLE_AFTER_LOAD_MS, || false)
+    let _ = view.script(TIDY)?
+    walk(view)?
+    // Some pages only turn into a login page once their scripts have run.
+    if is_wall(look(view, false)?, link) { fail .Because("the site only shows that to people who sign in") }
+    let plan = std.json.decode<Stops>(view.script("(() => { const LIMIT = $MAX_SHOTS; $SCROLLER return ${SECTIONS}; })()")?) catch {
+        _ => fail .Because("the page could not be read")
+    }
+    let palette = Palette.empty()
+    let media: Vec<library.Media> = []
+    let taken: Vec<image.Image> = []
+    for stop in plan.stops {
+        // What is stored so far is worth more than a late shot. Reading the design still has to follow.
+        if !taken.is_empty() && left_ms() < 15_000 { break }
+        let picture = arrive(view, stop.top, taken.is_empty(), out)?
+        if !taken.is_empty() && (detail(picture)? < BLANK || shows_again(picture, taken)?) { continue }
+        let index = taken.len()
+        save_shot(picture, out, index)?
+        palette.add(picture)?
+        let stored = within(picture, SHOT_WIDTH, picture.h)?
+        media.push(library.Media {
+            file: "shot-$index.jpg", kind: "image", still: "shot-$index.jpg", caption: stop.caption.clone(), width: stored.w, height: stored.h
+        })
+        taken.push(stored)
+    }
+    let evidence = std.json.decode<library.Evidence>(view.script(EXTRACT)?) catch {
+        _ => fail .Because("the page could not be read")
+    }
+    if evidence.title.is_empty() && evidence.text.is_empty() { fail .Because("the page came back empty") }
+    if is_bot_check(evidence) { fail .Because("the site asked for a human check") }
+    library.Evidence { palette: palette.swatches(), shots: taken.len(), form: "page", media, ..evidence }
+}
+
+/// Goes down the page and back once, so what loads or appears on the way has done so before the first shot.
+priv fn walk(view: View) needs { Page } fails { Problem } {
+    for step in 1u64..13 {
+        let more = view.script("(() => { $SCROLLER const before = scroller.scrollTop; scroller.scrollTo({ top: innerHeight * 0.8 * $step, behavior: 'instant' }); return String(scroller.scrollTop - before >= 40); })()")?
+        if more != "true" { break }
+        wait_for(180, || false)
+    }
+    let _ = scroll_to(view, 0)?
+    wait_for(SETTLE_AFTER_SCROLL_MS, || false)
+}
+
+priv fn scroll_to(view: View, top: i64) -> str needs { Page } fails { Problem } {
+    view.script("(() => { $SCROLLER scroller.scrollTo({ top: $top, behavior: 'instant' }); return String(scroller.scrollTop); })()")?
+}
+
+/// Scrolls to a place, waits for what is there to load and takes a picture of it.
+priv fn arrive(view: View, top: i64, is_first: bool, out: str) -> image.Image
+    needs { Page } fails { Problem, std.sys.IoError, image.Error } {
+    let _ = scroll_to(view, top)?
+    wait_for(SETTLE_AFTER_SCROLL_MS, || false)
+    if !is_first {
+        let covered = std.num.parse_i64(view.script(COVERED)?) ?? 0
+        if covered > 0 {
+            let _ = scroll_to(view, std.num.max(top - covered, 0))?
+            wait_for(500, || false)
+        }
+    }
+    let _ = view.wait_until(3_000, READY)?
+    let _ = view.script(TIDY)?
+    wait_for(100, || false)
+    let picture = view.photograph(out)?
+    if !is_first { return picture }
+    // Some sites open with a loader or a slow reveal.
+    for _ in 0..3 {
+        if detail(picture)? >= BLANK || left_ms() < 40_000 { break }
+        wait_for(2_000, || false)
+        picture = view.photograph(out)?
+    }
+    picture
+}
+
+/// Some places on a page show what an earlier one did, when a part of it stays put. Two sections of a dark page are
+/// also much alike, so only near copies count.
+priv fn shows_again(picture: image.Image, taken: Vec<image.Image>) -> bool fails { image.Error } {
+    for other in taken { if difference(picture, other)? < TWIN { return true } }
+    false
+}
+
+priv fn is_bot_check(evidence: library.Evidence) -> bool {
+    let title = std.text.ascii_lower_str(evidence.title)
+    if evidence.text.len() >= 1500 { return false }
+    for sign in ["just a moment", "attention required", "access denied", "are you a robot", "verify you are human"] {
+        if title.contains(sign) { return true }
+    }
+    false
+}

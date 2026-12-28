@@ -1,0 +1,35 @@
+namespace library
+
+/// Accepts what people paste (`example.com/page`) and drops tracking, so the same page is saved once.
+pub fn clean_link(pasted: str) -> str fails { Error } {
+    let text = pasted.trim()
+    let full = if text.contains("://") { text.clone() } else { "https://$text" }
+    let url = std.url.parse(full) catch { std.Malformed { .. } => fail .NotALink(text) }
+    let is_web = url.scheme == "http" || url.scheme == "https"
+    let is_host = url.host.contains(".") || url.host == "localhost"
+    if !is_web || !is_host || text.contains(" ") { fail .NotALink(text) }
+
+    let kept: Vec<str> = []
+    if url.query is .Some(query) {
+        for pair in query.split("&") {
+            let key = pair.split("=")[0]
+            if !is_tracking(key) { kept.push(pair.clone()) }
+        }
+    }
+    url.query = if kept.is_empty() { .None } else { .Some(std.text.join(kept, "&")) }
+    let port = if url.port is .Some(p) { ":${p}" } else { "" }
+    let query = if url.query is .Some(q) { "?$q" } else { "" }
+    let fragment = if url.fragment is .Some(f) { "#$f" } else { "" }
+    "${url.scheme}://${url.host}$port${url.path}$query$fragment"
+}
+
+priv fn is_tracking(key: str) -> bool {
+    key.is_empty() || key.starts_with("utm_") || key == "fbclid" || key == "gclid" || key == "igsh" || key == "ref_src"
+}
+
+/// `linear.app` for `https://www.linear.app/x`.
+pub fn site(url: str) -> str {
+    let parsed = std.url.parse(url) catch { std.Malformed { .. } => return "" }
+    let host = parsed.host.clone()
+    if host.starts_with("www.") { host[4..].clone() } else { host }
+}

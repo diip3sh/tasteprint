@@ -1,0 +1,73 @@
+namespace library
+
+const TOP: u64 = 12
+const NOTES: u64 = 40
+
+/// What `taste.md` starts as. A file that still says this counts as empty.
+pub const TASTE_TEMPLATE: str = r#"<!-- Describe your taste in your own words. Agents read this first, and it outranks what Magpie works out.
+     For example: "Quiet interfaces, one accent colour, motion under 250ms." -->
+"#
+
+/// Patterns across the library. Worked out on every call and never stored.
+@derive(std.Json, Eq, Show)
+pub struct Profile {
+    /// `taste.md`, in the user's own words. Outranks everything below.
+    pub own_words: str
+    pub items: u64
+    /// Every kind and tag that exists.
+    pub kinds: Vec<Count>
+    pub tags: Vec<Count>
+    pub fonts: Vec<Count>
+    pub radii: Vec<Count>
+    pub durations: Vec<Count>
+    pub easings: Vec<Count>
+    /// Why the user saved things, newest first.
+    pub notes: Vec<Note>
+}
+
+/// A value and the number of items it appears in.
+@derive(std.Json, Eq, Show)
+pub struct Count { pub value: str, pub items: u64 }
+
+@derive(std.Json, Eq, Show)
+pub struct Note { pub id: i64, pub note: str }
+
+pub fn Library.profile(l: Library) -> Profile needs { sql.Db, std.sys.Fs } fails { sql.Error } {
+    let written = std.sys.Fs.read_text(l.taste_path()) ?? ""
+    let items = l.search("", EVERYTHING)?
+    let notes: Vec<Note> = []
+    for item in items {
+        if !item.note.is_empty() && notes.len() < NOTES { notes.push(Note { id: item.id, note: item.note.clone() }) }
+    }
+    let facets = l.facets(Filter {})?
+    Profile {
+        own_words: if written == TASTE_TEMPLATE { "" } else { written.trim() }
+        items: items.len()
+        kinds: facets.kinds
+        tags: facets.tags
+        fonts: count([[font.family.clone() for font in item.evidence.fonts] for item in items], TOP)
+        radii: count([item.evidence.radii.clone() for item in items], TOP)
+        durations: count([[motion.duration.clone() for motion in item.evidence.motion] for item in items], TOP)
+        easings: count([[motion.easing.clone() for motion in item.evidence.motion] for item in items], TOP)
+        notes
+    }
+}
+
+/// Counts a value once per item, so one page with 400 buttons does not outvote the rest of the library.
+priv fn count(items: Vec<Vec<str>>, most: u64) -> Vec<Count> {
+    let totals: Map<str, u64> = Map.new()
+    for values in items {
+        let seen: Vec<str> = []
+        for value in values {
+            if !seen.contains(value) {
+                totals.insert(value.clone(), (totals.get(value) ?? 0) + 1)
+                seen.push(value.clone())
+            }
+        }
+    }
+    let counts: Vec<Count> = []
+    totals.for_each { value, n => counts.push(Count { value: value.clone(), items: n }) }
+    counts.sort_by { a, b => if a.items == b.items { a.value.cmp(b.value) } else { b.items.cmp(a.items) } }
+    counts.truncate(most)
+    counts
+}

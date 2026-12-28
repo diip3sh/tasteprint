@@ -1,0 +1,84 @@
+namespace capture
+
+/// One frame of a video, and when it is shown.
+priv struct Frame { picture: image.Image, at: f64 }
+
+/// Every video is looked at in this many places, spread evenly. Of each two in a row the clearer one is taken, which
+/// passes over most fades and motion blur.
+const LOOKS: u64 = 12
+/// The most frames kept beside the still.
+const FRAMES: u64 = 4
+/// A frame with less than this share of the still's clarity is a blur or a fade.
+const BLURRED: f64 = 0.15
+
+/// Frames from all over a video file, and its length in seconds. Empty if macOS cannot play it.
+priv fn watch(path: str, out: str) -> (Vec<Frame>, f64) needs { Page } {
+    let frames: Vec<Frame> = []
+    let .Some(film) = Web.asset(Web.asset_class(), Web.file_url(Web.url_class(), ns(path)), .None) else { return (frames, 0.0) }
+    let length = Web.duration(film)
+    if length.scale <= 0 || length.value <= 0 { return (frames, 0.0) }
+    let seconds = length.value.to_f64() / length.scale.to_f64()
+    let .Some(generator) = Web.generator(Web.generator_class(), film) else { return (frames, seconds) }
+    Web.set_upright(generator, true)
+    // Exact: left alone it gives the nearest frame that is stored whole, which may be the same one every time.
+    Web.set_early(generator, moment(0.0))
+    Web.set_late(generator, moment(0.0))
+    for look in 0..LOOKS {
+        // Frames only make a capture better, so they never use up the time it needs to end.
+        if left_ms() < 8_000 { break }
+        let at = seconds * (look.to_f64() + 0.5) / LOOKS.to_f64()
+        let .Some(frame) = Web.frame(generator, moment(at), .None, .None) else { continue }
+        let .Some(bitmap) = Web.init_bitmap(Web.alloc(Web.bitmap_class()), frame) else { continue }
+        if (try pixels_of(bitmap, out)).ok() is .Some(picture) { frames.push(Frame { picture: picture.clone(), at }) }
+    }
+    ((try clearer(frames)).ok() ?? [], seconds)
+}
+
+priv fn clearer(frames: Vec<Frame>) -> Vec<Frame> fails { image.Error } {
+    let kept: Vec<Frame> = []
+    for at in 0..frames.len() {
+        if at % 2 == 1 { continue }
+        let better = at + 1 < frames.len() && clarity(frames[at + 1].picture)? > clarity(frames[at].picture)?
+        kept.push(frames[if better { at + 1 } else { at }].clone())
+    }
+    kept
+}
+
+/// 600 to the second divides evenly into the usual frame rates. The flag marks the time as valid.
+priv fn moment(seconds: f64) -> Moment { Moment { value: (seconds * 600.0).to_i64(), scale: 600, flags: 1, epoch: 0 } }
+
+/// Which frame stands for the whole video: the one with the most to make out, so neither a black start nor a blur
+/// between two scenes.
+priv fn clearest(frames: Vec<Frame>) -> u64 fails { image.Error } {
+    let best: u64 = 0
+    let most = -1.0
+    for at in 0..frames.len() {
+        let seen = clarity(frames[at].picture)?
+        if seen > most {
+            most = seen
+            best = at
+        }
+    }
+    best
+}
+
+/// The clearest frames that show something the others do not, in the order they are played, without the one at `still`.
+priv fn telling(frames: Vec<Frame>, still: u64) -> Vec<u64> fails { image.Error } {
+    let kept: Vec<u64> = []
+    let least_clear = clarity(frames[still].picture)? * BLURRED
+    for at in 0..frames.len() {
+        if at == still || detail(frames[at].picture)? < BLANK || clarity(frames[at].picture)? < least_clear {
+            continue
+        }
+        if difference(frames[at].picture, frames[still].picture)? < ALIKE { continue }
+        let new = true
+        for other in kept { if difference(frames[at].picture, frames[other].picture)? < ALIKE { new = false } }
+        if new { kept.push(at) }
+    }
+    while kept.len() > FRAMES {
+        let least: u64 = 0
+        for at in 1..kept.len() { if clarity(frames[kept[at]].picture)? < clarity(frames[kept[least]].picture)? { least = at } }
+        kept = [kept[at] for at in 0..kept.len() if at != least]
+    }
+    kept
+}

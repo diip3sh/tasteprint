@@ -1,0 +1,217 @@
+namespace magpie
+
+/// One line of a menu.
+pub struct MenuRow {
+    label: str
+    /// The key that does the same.
+    key: str = ""
+    /// There is some space above it.
+    apart: bool = false
+    does: RowDoes
+}
+
+pub enum RowDoes { Act(Act), Kind(str), Filter(str), Play, Sound, NextFile }
+
+fn MenuRow.chosen(row: MenuRow) -> Msg {
+    match row.does {
+        .Act(act) => .Do { act }
+        .Kind(kind) => .SetKind { kind: kind.clone() }
+        .Filter(kind) => .Show { kind: kind.clone() }
+        .Play => .Play
+        .Sound => .Sound
+        .NextFile => .NextFile { by: 1 }
+    }
+}
+
+fn menu_rows(s: App) -> Vec<MenuRow> {
+    match s.menu {
+        .None => []
+        .Filters => {
+            let out: Vec<MenuRow> = []
+            for at in 0..s.kinds.len() {
+                let kind = s.kinds[at].value.clone()
+                if !s.filters.contains(kind) { out.push(MenuRow { label: kind_filter(kind), key: if at < 9 { "${at + 1}" } else { "" }, does: .Filter(kind) }) }
+            }
+            out
+        }
+        .Kinds => {
+            let out = [MenuRow { label: kind_name(kind), does: .Kind(kind.clone()) } for kind in library.kinds()]
+            out.push(MenuRow { label: "No kind", apart: true, does: .Kind("") })
+            out
+        }
+        .Save => rows_for_save(s)
+    }
+}
+
+fn kind_row(kind: str) -> u64 {
+    let kinds = library.kinds()
+    for at in 0..kinds.len() { if kinds[at] == kind { return at } }
+    kinds.len()
+}
+
+priv fn rows_for_save(s: App) -> Vec<MenuRow> {
+    let .Some(item) = subject(s) else { return [] }
+    let link = item.source is .Link(_)
+    let out: Vec<MenuRow> = [
+        MenuRow { label: if item.note.is_empty() { "Add a note" } else { "Edit note" }, key: "E", does: .Act(.Note) }
+        MenuRow { label: "Change kind", key: "C", does: .Act(.Kind) }
+        MenuRow { label: "Edit tags", key: "T", does: .Act(.Tags) }
+    ]
+    if s.open is .Some(_) {
+        let all = things(s.shelf, item)
+        let film = s.file < all.len() && all[s.file].film
+        if film {
+            out.push(MenuRow { label: if s.film.paused { "Play" } else { "Pause" }, key: "Space", apart: true, does: .Play })
+            if s.film.has_sound { out.push(MenuRow { label: if s.film.loud { "Mute" } else { "Unmute" }, key: "M", does: .Sound }) }
+        }
+        if s.file + 1 < all.len() { out.push(MenuRow { label: "Next picture", key: "↓", apart: !film, does: .NextFile }) }
+    }
+    let first = true
+    if link {
+        if s.open is .None {
+            out.push(MenuRow { label: "Open page", key: "O", apart: true, does: .Act(.Page) })
+            first = false
+        }
+        out.push(MenuRow { label: "Copy link", key: "⌘C", apart: first, does: .Act(.Copy) })
+        first = false
+    }
+    if has_picture(item) {
+        out.push(MenuRow { label: "Show files", key: "F", apart: first, does: .Act(.Files) })
+        first = false
+    }
+    if link { out.push(MenuRow { label: "Capture again", key: "R", does: .Act(.Capture) }) }
+    if item.read() is .Some(_) || item.reading is .Failed(_) { out.push(MenuRow { label: "Read again", does: .Act(.Read) }) }
+    out.push(MenuRow { label: if s.deleting { "Delete this and its files?" } else { "Delete…" }, key: if s.deleting { "↩" } else { "⌘⌫" }, apart: true, does: .Act(.Delete) })
+    out
+}
+
+const MENU_WIDE: f32 = 232.0
+const MENU_NARROW: f32 = 168.0
+
+priv fn menu_size(s: App, rows: Vec<MenuRow>) -> ui.Size {
+    let h: f32 = 2.0 + 6.0
+    for row in rows { h += ROW + (if row.apart { 8.0 } else { 0.0 }) }
+    ui.Size { w: if s.menu is .Save { MENU_WIDE } else { MENU_NARROW }, h }
+}
+
+/// How far the shadow reaches out of the menu.
+const SHADE: f32 = 80.0
+/// Its picture is this much smaller than it looks, because there is nothing sharp in it.
+const COARSE: f32 = 4.0
+
+/// The shadow under a menu of this size. The toolkit's own shows a seam when it is this soft.
+pub struct Shade { size: ui.Size, dark: bool, image: ui.ImageId }
+
+fn load_shade(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost } {
+    if s.menu is .None { return false }
+    let size = menu_size(s, menu_rows(s))
+    if s.shade is .Some(old) && old.size == size && old.dark == s.dark { return false }
+    let made = shade(size, if s.dark { 0.70 } else { 0.35 })
+    let _ = r.with_window(.Library) { mut w =>
+        if s.shade is .Some(old) { w.release_image(old.image) }
+        s.shade = .Some(Shade { size, dark: s.dark, image: w.upload_image(made.pixels, made.w.to_u64(), made.h.to_u64()) })
+    }
+    true
+}
+
+/// Black, blurred by 48 and moved down by 16.
+priv fn shade(size: ui.Size, strength: f32) -> image.Image {
+    let w = ((size.w + 2.0 * SHADE) / COARSE).ceil().to_u32()
+    let h = ((size.h + 2.0 * SHADE) / COARSE).ceil().to_u32()
+    let across = [covered((x.to_f32() + 0.5) * COARSE - SHADE, size.w) for x in 0..w]
+    let down = [covered((y.to_f32() + 0.5) * COARSE - SHADE - 16.0, size.h) for y in 0..h]
+    let pixels: Vec<u8> = []
+    for y in down { for x in across {
+        // Colours are mixed as light here, where the same strength looks weaker.
+        let alpha = 1.0 - ((1.0 - strength * x * y).ln() * 2.2).exp()
+        for _ in 0..3 { pixels.push(0) }
+        pixels.push((alpha * 255.0 + 0.5).to_u8())
+    } }
+    image.Image { w, h, pixels }
+}
+
+/// How much of the blur at `x` falls on a side from 0 to `long`.
+priv fn covered(x: f32, long: f32) -> f32 { (bell(x) - bell(x - long)) / 2.0 }
+
+/// The error function at `x` for a blur of 48, which is a deviation of 24.
+priv fn bell(x: f32) -> f32 {
+    let t = x.abs() / (24.0 * 1.41421356)
+    let p = 1.0 + t * (0.278393 + t * (0.230389 + t * (0.000972 + t * 0.078108)))
+    let e = 1.0 - 1.0 / (p * p * p * p)
+    if x < 0.0 { -e } else { e }
+}
+
+fn draw_menu(s: App, l: Look, mut v: ui.View<Msg>) {
+    let rows = menu_rows(s)
+    if rows.is_empty() { return }
+    let size = menu_size(s, rows)
+    let (wide, high) = (size.w, size.h)
+    let .Some((x, y)) = menu_corner(s) else { return }
+    let left = std.num.clamp(x, 8.0, s.size.w - wide - 8.0)
+    let top = std.num.clamp(y, 8.0, std.num.max(s.size.h - high - 8.0, 8.0))
+    // A click beside it closes it, and does nothing else.
+    v.rect("beside", ui.Box { h: .Fill })
+    v.on_input { move e => match e.kind { .Down { .. } => .Send(Msg.CloseMenu), .Wheel { .. } => .Take, _ => .Pass } }
+    let sheet = v.style(ui.Style {
+        bg: .Some(l.raised), radius: 12.0, border_w: 1.0, border: .Some(l.line_raised), pad: ui.Insets.all(4.0)
+        fade_enter: s.menu_fades, transition: if s.menu_fades { .Curve(ui.motion.Spring { duration: 0.1, bounce: 0.0 }) } else { .Snap }
+    })
+    if s.shade is .Some(shade) && shade.size == size {
+        // What sticks out of the window at the left or at the top does so because it stands at the end of its box.
+        let (x, y) = (left - SHADE, top - SHADE)
+        let whole = ui.Size { w: wide + 2.0 * SHADE, h: high + 2.0 * SHADE }
+        let soft = v.style(ui.Style { fade_enter: s.menu_fades, transition: if s.menu_fades { .Curve(ui.motion.Spring { duration: 0.1, bounce: 0.0 }) } else { .Snap } })
+        v.col("shade", ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(y, 0.0), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("inside", ui.Box { w: .Fixed(whole.w + std.num.min(x, 0.0)), h: .Fixed(whole.h + std.num.min(y, 0.0)), align: .End, justify: .End }) { mut v =>
+                v.image_styled("image", whole, shade.image, soft)
+            }
+        }
+        v.decorative()
+    }
+    v.col("float", ui.Box { h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("menu", ui.Box { w: .Fixed(wide), h: .Fixed(high), style: sheet }) { mut v =>
+            for at in 0..rows.len() {
+                if rows[at].apart { v.spacer("apart$at", .Fill, .Fixed(8.0)) }
+                draw_menu_row(s, at, rows[at], wide - 8.0, l, mut v)
+            }
+        }
+    }
+}
+
+priv fn draw_menu_row(s: App, at: u64, row: MenuRow, wide: f32, l: Look, mut v: ui.View<Msg>) {
+    let on = s.menu_at == .Some(at)
+    v.stack_at("row", at, ui.Box { h: .Fixed(ROW) }) { mut v =>
+        let ground = v.style(ui.Style { bg: .Some(if on { l.selected } else { l.selected.with_alpha(0.0) }), radius: 8.0, font: sf(0.0, PLAIN), pad: ui.Insets.zero(), transition: .Snap })
+        v.button_box("action", row.label, .Fill, .Fill, ground, row.chosen())
+        v.on_input { move e => match e.kind { .Move => if on { .Pass } else { .Send(Msg.MenuAt { at }) }, _ => .Pass } }
+        v.row("over", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            v.decorative()
+            v.text_box("label", row.label, .Fill, .Fixed(18.0), words(mut v, 13.0, PLAIN, l.text))
+            if !row.key.is_empty() {
+                let shown = v.measure_text(row.key, sf(12.0, PLAIN)).ceil()
+                v.text_box("key", row.key, .Fixed(shown), .Fixed(16.0), words_right(mut v, 12.0, PLAIN, if on { l.second } else { l.third }))
+            }
+        }
+    }
+}
+
+/// The menu of one save, where the pointer is.
+fn open_menu_at(mut s: App, id: i64, x: f32, y: f32) {
+    s.menu = .Save
+    s.menu_for = id
+    s.menu_spot = .Some((x, y))
+    s.menu_fades = true
+    s.menu_at = .None
+    s.deleting = false
+}
+
+/// Its top left corner: under what opened it.
+priv fn menu_corner(s: App) -> Option<(f32, f32)> {
+    match s.menu {
+        .None => .None
+        .Filters => if s.more_at is .Some(r) { .Some((r.x, r.y + r.h + 4.0)) } else { .None }
+        .Kinds => if s.kind_at is .Some(r) { .Some((r.x + LABEL, r.y + r.h)) } else { .None }
+        .Save => if s.menu_spot is .Some(spot) { .Some(spot) } else if s.open is .None && place_of(s, s.at) is .Some(r) { .Some((r.x + 8.0, r.y + 8.0)) }
+            else { .Some((s.size.w - WINDOW_EDGE - MENU_WIDE, 46.0)) }
+    }
+}

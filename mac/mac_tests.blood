@@ -1,0 +1,59 @@
+namespace mac
+
+test "a chosen menu item, a Dock click, a closing window and the right mouse button all arrive" {
+    provide { Cocoa, Trial } {
+        let _ = Cocoa.app(Cocoa.app_class())
+        assert install() is .Some(_)
+        let places: Vec<(i64, Choice)> = [(0, .Save), (1, .Library), (3, .Quit)]
+        for (at, choice) in places {
+            let item = Cocoa.get(kept(), ns("magpie.menu.item")) ?? kept()
+            Trial.choose(Trial.menu(item), at)
+            assert take() == .Some(choice)
+        }
+        let target = Cocoa.get(kept(), ns("magpie.menu.target")) ?? kept()
+        Trial.reopen(target, target, target)
+        assert take() == .Some(.Library)
+
+        // Only the window with this title is asked, and it stays.
+        let (window, other) = (Cocoa.make(Trial.window_class()), Cocoa.make(Trial.window_class()))
+        let .Some(answers) = Cocoa.allocate(Cocoa.object_class(), c"MagpieTrialDelegate", 0) else { return assert false }
+        Cocoa.register(answers)
+        for w in [window, other] { Trial.set_delegate(w, Cocoa.make_from(answers)) }
+        assert !hear_close("Magpie")
+        Trial.set_title(window, ns("Magpie"))
+        assert hear_close("Magpie")
+        assert !Trial.may_close(Cocoa.delegate(window) ?? target, window)
+        assert take() == .Some(.Close)
+        assert Cocoa.class_of(Cocoa.delegate(other) ?? target).raw == answers.raw
+
+        assert !hear_right_clicks(c"MagpieHasNoSuchView")
+        let .Some(cls) = Cocoa.allocate(Cocoa.object_class(), c"MagpieTrialView", 0) else { return assert false }
+        Cocoa.register(cls)
+        assert hear_right_clicks(c"MagpieTrialView")
+        Trial.right_click(Cocoa.make_from(cls), target)
+        assert take() == .Some(.RightClick)
+    }
+}
+
+priv extern service Trial {
+    @objc("menu") fn menu(item: Obj) -> Obj
+    @objc("performActionForItemAtIndex:") fn choose(menu: Obj, at: i64)
+    @objc("reopened:reply:") fn reopen(target: Obj, event: Obj, reply: Obj)
+    @objc_class("NSWindow") fn window_class() -> objc.ObjcClass
+    @objc("setTitle:") fn set_title(window: Obj, title: Obj)
+    @objc("setDelegate:") fn set_delegate(window: Obj, delegate: Obj)
+    @objc("windowShouldClose:") fn may_close(delegate: Obj, window: Obj) -> bool
+    @objc("rightMouseDown:") fn right_click(view: Obj, event: Obj)
+}
+
+test "a shortcut that someone has to themselves is not free" {
+    provide { Keys } {
+        // F19 with every modifier, which nobody presses.
+        assert can_have(80, 0x1b00)
+        let held = Shortcut { raw: 0 }
+        assert Keys.register(80, 0x1b00, 2, Keys.target(), EXCLUSIVE, mut held) == 0
+        assert !can_have(80, 0x1b00)
+        let _ = Keys.unregister(held.raw)
+        assert can_have(80, 0x1b00)
+    }
+}

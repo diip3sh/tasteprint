@@ -1,0 +1,279 @@
+namespace mac
+
+@derive(Copy, Eq, Show)
+pub enum Choice {
+    Save
+    Library
+    Quit
+    /// The right mouse button went down in a window.
+    RightClick
+    /// The window that `hear_close` was told of should close.
+    Close
+}
+
+/// Any Objective-C object. The menu lives as long as the app, so nothing is released by hand.
+@derive(Copy) @repr(transparent) pub struct Obj { priv raw: u64 }
+
+pub extern service Cocoa {
+    @objc("new") fn make(cls: objc.ObjcClass) -> Obj
+    @objc("new") fn make_from(cls: Obj) -> Obj
+    @objc("alloc") fn alloc(cls: objc.ObjcClass) -> Obj
+    @objc_class("NSObject") fn object_class() -> objc.ObjcClass
+    @objc_class("NSString") fn string_class() -> objc.ObjcClass
+    @objc("stringWithUTF8String:") fn string(cls: objc.ObjcClass, text: std.ffi.CStr) -> Option<Obj>
+    @objc("UTF8String") fn utf8(s: Obj) -> Option<str>
+    @objc("initWithData:encoding:") fn decode(string: Obj, data: Obj, encoding: u64) -> Option<Obj>
+    @objc("dataUsingEncoding:") fn encode(string: Obj, encoding: u64) -> Obj
+    @objc("isEqualToString:") fn equals(string: Obj, other: Obj) -> bool
+
+    @objc_class("NSThread") fn thread_class() -> objc.ObjcClass
+    @objc("mainThread") fn main_thread(cls: objc.ObjcClass) -> Obj
+    @objc("threadDictionary") fn thread_dictionary(thread: Obj) -> Obj
+    @objc("objectForKey:") fn get(dictionary: Obj, key: Obj) -> Option<Obj>
+    @objc("setObject:forKey:") fn set(dictionary: Obj, value: Obj, key: Obj)
+
+    @objc_class("NSPipe") fn pipe_class() -> objc.ObjcClass
+    @objc("fileHandleForReading") fn reader(pipe: Obj) -> Obj
+    @objc("fileHandleForWriting") fn writer(pipe: Obj) -> Obj
+    @objc("fileDescriptor") fn descriptor(handle: Obj) -> i32
+    @objc("availableData") fn available(handle: Obj) -> Obj
+    @objc("writeData:") fn write(handle: Obj, data: Obj)
+
+    @objc_class("NSStatusBar") fn bar_class() -> objc.ObjcClass
+    @objc("systemStatusBar") fn system_bar(cls: objc.ObjcClass) -> Obj
+    @objc("statusItemWithLength:") fn status_item(bar: Obj, length: f64) -> Obj
+    @objc("button") fn button(item: Obj) -> Option<Obj>
+    @objc("setImage:") fn set_image(button: Obj, image: Obj)
+    @objc("setMenu:") fn set_menu(item: Obj, menu: Obj)
+    @objc_class("NSImage") fn image_class() -> objc.ObjcClass
+    @objc("imageWithSystemSymbolName:accessibilityDescription:")
+    fn symbol(cls: objc.ObjcClass, name: Obj, description: Obj) -> Option<Obj>
+
+    @objc_class("NSMenu") fn menu_class() -> objc.ObjcClass
+    @objc("addItem:") fn add(menu: Obj, item: Obj)
+    @objc_class("NSMenuItem") fn item_class() -> objc.ObjcClass
+    @objc("separatorItem") fn separator(cls: objc.ObjcClass) -> Obj
+    @objc("initWithTitle:action:keyEquivalent:") fn init_item(item: Obj, title: Obj, action: objc.ObjcSel, key: Obj) -> Obj
+    @objc("setKeyEquivalentModifierMask:") fn set_modifiers(item: Obj, mask: u64)
+    @objc("setTarget:") fn set_target(item: Obj, target: Obj)
+    @objc("setRepresentedObject:") fn set_letter(item: Obj, letter: Obj)
+    @objc("representedObject") fn letter(item: Obj) -> Obj
+
+    @objc_class("NSAppleEventManager") fn events_class() -> objc.ObjcClass
+    @objc("sharedAppleEventManager") fn events(cls: objc.ObjcClass) -> Obj
+    @objc("setEventHandler:andSelector:forEventClass:andEventID:")
+    fn handle_event(events: Obj, target: Obj, action: objc.ObjcSel, class: u32, id: u32)
+
+    @objc_class("NSApplication") fn app_class() -> objc.ObjcClass
+    @objc("sharedApplication") fn app(cls: objc.ObjcClass) -> Obj
+    @objc("effectiveAppearance") fn appearance(app: Obj) -> Obj
+    @objc("name") fn name(appearance: Obj) -> Obj
+    @objc("windows") fn windows(app: Obj) -> Obj
+    @objc("count") fn count(array: Obj) -> u64
+    @objc("objectAtIndex:") fn at(array: Obj, index: u64) -> Obj
+    @objc_class("NSPasteboard") fn pasteboard_class() -> objc.ObjcClass
+    @objc("generalPasteboard") fn pasteboard(cls: objc.ObjcClass) -> Obj
+    @objc("stringForType:") fn string_for(pasteboard: Obj, kind: Obj) -> Option<Obj>
+    @objc_class("NSWorkspace") fn workspace_class() -> objc.ObjcClass
+    @objc("sharedWorkspace") fn workspace(cls: objc.ObjcClass) -> Obj
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduces_motion(workspace: Obj) -> bool
+    @objc("title") fn title(window: Obj) -> Obj
+    @objc("isMiniaturized") fn is_in_dock(window: Obj) -> bool
+    @objc("deminiaturize:") fn out_of_dock(window: Obj, sender: Option<Obj>)
+    @objc("delegate") fn delegate(window: Obj) -> Option<Obj>
+    @objc("occlusionState") fn seen(window: Obj) -> u64
+
+    @c_symbol("magpie_menu_chose")
+    fn on_chose() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> ()>
+    @c_symbol("magpie_should_close")
+    fn on_should_close() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> bool>
+    @c_symbol("magpie_reopened")
+    fn on_reopened() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj) -> ()>
+    @c_symbol("magpie_right_click")
+    fn on_right_click() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> ()>
+    fn class_named(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
+    fn allocate(parent: objc.ObjcClass, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn register(cls: Obj) = "objc_registerClassPair"
+    fn selector(name: std.ffi.CStr) -> objc.ObjcSel = "sel_registerName"
+    fn add_method(cls: Obj, name: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn class_of(object: Obj) -> Obj = "object_getClass"
+    fn set_class(object: Obj, cls: Obj) -> Obj = "object_setClass"
+    fn allocate_from(parent: Obj, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn add_question(cls: Obj, name: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_event_method(cls: Obj, name: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+}
+
+/// Carbon has the only API for global shortcuts.
+pub extern service Keys {
+    /// `id` stands for a struct of two 32-bit numbers, which C passes in one register.
+    fn register(key: u32, modifiers: u32, id: u64, target: u64, options: u32, mut made: Shortcut) -> i32 = "RegisterEventHotKey"
+    fn unregister(made: u64) -> i32 = "UnregisterEventHotKey"
+    fn target() -> u64 = "GetApplicationEventTarget"
+}
+
+@repr(C) @derive(Copy)
+pub struct Shortcut { raw: u64 }
+
+const EXCLUSIVE: u32 = 1
+/// Command and Shift.
+const COMMAND_SHIFT: u32 = 0x300
+
+/// Whether pressing Command, Shift and this key can reach us. macOS lets several apps register one shortcut and
+/// reports nothing, so this asks for it exclusively for a moment. That fails when another app has it to itself,
+/// and also while this app has it.
+pub fn can_have_command_shift(key: u32) -> bool needs { Keys } { can_have(key, COMMAND_SHIFT) }
+
+priv fn can_have(key: u32, modifiers: u32) -> bool needs { Keys } {
+    let made = Shortcut { raw: 0 }
+    if Keys.register(key, modifiers, 1, Keys.target(), EXCLUSIVE, mut made) != 0 { return false }
+    let _ = Keys.unregister(made.raw)
+    true
+}
+
+const UTF8: u64 = 4
+const PIPE: str = "magpie.menu.pipe"
+
+priv fn ns(text: str) -> Obj needs { Cocoa } {
+    provide { std.mem.Arena } {
+        let made = Cocoa.string(Cocoa.string_class(), std.ffi.CStr.from_str(text) ?? c"")
+        made ?? Cocoa.make(Cocoa.string_class())
+    }
+}
+
+priv fn kept() -> Obj needs { Cocoa } { Cocoa.thread_dictionary(Cocoa.main_thread(Cocoa.thread_class())) }
+
+/// A menu item was chosen. AppKit calls this, so all it can do is write the item's letter to the pipe.
+@c_fn("magpie_menu_chose")
+pub fn chose(this: Obj, cmd: objc.ObjcSel, item: Obj) {
+    provide { Cocoa } { send(Cocoa.letter(item)) }
+}
+
+/// A window asks whether it may close. It may not: the app hides it.
+@c_fn("magpie_should_close")
+pub fn should_close(this: Obj, cmd: objc.ObjcSel, window: Obj) -> bool {
+    provide { Cocoa } { send(ns("c")) }
+    false
+}
+
+/// The app was opened while it runs, such as from the Dock. `ui` does not pass this on.
+@c_fn("magpie_reopened")
+pub fn reopened(this: Obj, cmd: objc.ObjcSel, event: Obj, reply: Obj) {
+    provide { Cocoa } { send(ns("l")) }
+}
+
+/// `ui` drops the right mouse button. Where it was pressed is where the pointer is, and `ui` knows that.
+@c_fn("magpie_right_click")
+pub fn right_clicked(this: Obj, cmd: objc.ObjcSel, event: Obj) {
+    provide { Cocoa } { send(ns("r")) }
+}
+
+/// From now on `take` also reports the right mouse button. `view` is the class of what fills the windows.
+pub fn hear_right_clicks(view: std.ffi.CStr) -> bool needs { Cocoa } {
+    let .Some(cls) = Cocoa.class_named(view) else { return false }
+    Cocoa.add_method(cls, Cocoa.selector(c"rightMouseDown:"), Cocoa.on_right_click(), c"v@:@")
+}
+
+priv fn send(letter: Obj) needs { Cocoa } {
+    if Cocoa.get(kept(), ns(PIPE)) is .Some(pipe) { Cocoa.write(Cocoa.writer(pipe), Cocoa.encode(letter, UTF8)) }
+}
+
+/// Puts the item in the menu bar. `take` has an answer whenever the returned descriptor is readable.
+/// Call it once, on the main thread.
+pub fn install() -> Option<i32> needs { Cocoa } {
+    let .Some(cls) = Cocoa.allocate(Cocoa.object_class(), c"MagpieMenu", 0) else { return .None }
+    let action = Cocoa.selector(c"chose:")
+    let _ = Cocoa.add_method(cls, action, Cocoa.on_chose(), c"v@:@")
+    let reopen = Cocoa.selector(c"reopened:reply:")
+    let _ = Cocoa.add_event_method(cls, reopen, Cocoa.on_reopened(), c"v@:@@")
+    Cocoa.register(cls)
+    let target = Cocoa.make_from(cls)
+    let pipe = Cocoa.make(Cocoa.pipe_class())
+    // -1 is NSVariableStatusItemLength.
+    let item = Cocoa.status_item(Cocoa.system_bar(Cocoa.bar_class()), -1.0)
+    if Cocoa.button(item) is .Some(button) {
+        if Cocoa.symbol(Cocoa.image_class(), ns("bird"), ns("Magpie")) is .Some(bird) { Cocoa.set_image(button, bird) }
+    }
+    let menu = Cocoa.make(Cocoa.menu_class())
+    let save = entry("Save to Magpie…", "s", "k", action, target)
+    // Command and Shift, like the global shortcut.
+    Cocoa.set_modifiers(save, 0x120000)
+    Cocoa.add(menu, save)
+    Cocoa.add(menu, entry("Open library", "l", "", action, target))
+    Cocoa.add(menu, Cocoa.separator(Cocoa.item_class()))
+    Cocoa.add(menu, entry("Quit Magpie", "q", "q", action, target))
+    Cocoa.set_menu(item, menu)
+    // The dictionary keeps all three alive.
+    Cocoa.set(kept(), pipe, ns(PIPE))
+    Cocoa.set(kept(), item, ns("magpie.menu.item"))
+    Cocoa.set(kept(), target, ns("magpie.menu.target"))
+    // 'aevt' and 'rapp'.
+    Cocoa.handle_event(Cocoa.events(Cocoa.events_class()), target, reopen, 0x61657674, 0x72617070)
+    .Some(Cocoa.descriptor(Cocoa.reader(pipe)))
+}
+
+priv fn entry(title: str, letter: str, key: str, action: objc.ObjcSel, target: Obj) -> Obj needs { Cocoa } {
+    let item = Cocoa.init_item(Cocoa.alloc(Cocoa.item_class()), ns(title), action, ns(key))
+    Cocoa.set_target(item, target)
+    Cocoa.set_letter(item, ns(letter))
+    item
+}
+
+/// What was chosen last. Only call it when the descriptor is readable, or it waits.
+pub fn take() -> Option<Choice> needs { Cocoa } {
+    let .Some(pipe) = Cocoa.get(kept(), ns(PIPE)) else { return .None }
+    let data = Cocoa.available(Cocoa.reader(pipe))
+    let .Some(text) = Cocoa.decode(Cocoa.alloc(Cocoa.string_class()), data, UTF8) else { return .None }
+    let letters = Cocoa.utf8(text) ?? ""
+    if letters.ends_with("s") { .Some(.Save) } else if letters.ends_with("l") { .Some(.Library) }
+        else if letters.ends_with("q") { .Some(.Quit) } else if letters.ends_with("r") { .Some(.RightClick) }
+        else if letters.ends_with("c") { .Some(.Close) } else { .None }
+}
+
+/// The text on the clipboard, or nothing.
+pub fn clipboard_text() -> str needs { Cocoa } {
+    let .Some(text) = Cocoa.string_for(Cocoa.pasteboard(Cocoa.pasteboard_class()), ns("public.utf8-plain-text")) else { return "" }
+    (Cocoa.utf8(text) ?? "").clone()
+}
+
+/// Whether the Mac is in dark mode now.
+pub fn is_dark() -> bool needs { Cocoa } {
+    (Cocoa.utf8(Cocoa.name(Cocoa.appearance(Cocoa.app(Cocoa.app_class())))) ?? "").contains("Dark")
+}
+
+/// Whether Reduce Motion is on.
+pub fn wants_less_motion() -> bool needs { Cocoa } { Cocoa.reduces_motion(Cocoa.workspace(Cocoa.workspace_class())) }
+
+/// From now on `take` reports when the window with this title should close, whether with the red button, Command and W
+/// or Close All, and nothing else happens then. `ui` reports closing a window and quitting the app alike, and at that
+/// moment the window looks the same in both cases.
+pub fn hear_close(title: str) -> bool needs { Cocoa } {
+    // Every window of `ui` has a delegate of its own. This one gets a class of its own, with one other answer.
+    let .Some(window) = window_called(title) else { return false }
+    let .Some(delegate) = Cocoa.delegate(window) else { return false }
+    let .Some(cls) = Cocoa.allocate_from(Cocoa.class_of(delegate), c"MagpieWindowDelegate", 0) else { return false }
+    let _ = Cocoa.add_question(cls, Cocoa.selector(c"windowShouldClose:"), Cocoa.on_should_close(), c"B@:@")
+    Cocoa.register(cls)
+    let _ = Cocoa.set_class(delegate, cls)
+    true
+}
+
+/// Gets the window with this title out of the Dock, if it is there. `ui` takes it for one that is on screen.
+pub fn take_out_of_dock(title: str) needs { Cocoa } {
+    if window_called(title) is .Some(window) && Cocoa.is_in_dock(window) { Cocoa.out_of_dock(window, .None) }
+}
+
+priv fn window_called(title: str) -> Option<Obj> needs { Cocoa } {
+    let windows = Cocoa.windows(Cocoa.app(Cocoa.app_class()))
+    for index in 0..Cocoa.count(windows) {
+        let window = Cocoa.at(windows, index)
+        if Cocoa.equals(Cocoa.title(window), ns(title)) { return .Some(window) }
+    }
+    .None
+}
+
+/// Whether nothing can be seen of the window with this title, because it is behind others, in the Dock, or in
+/// another space.
+pub fn is_covered(title: str) -> bool needs { Cocoa } {
+    // 2 is NSWindowOcclusionStateVisible.
+    if window_called(title) is .Some(window) { Cocoa.seen(window) & 2 == 0 } else { false }
+}

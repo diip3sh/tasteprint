@@ -1,0 +1,91 @@
+namespace capture
+
+/// Every shot is at most this wide: enough to read, small enough to send to an agent.
+const SHOT_WIDTH: u32 = 1440
+/// Longer than a page may take on its own, and shorter than the time after which the library gives a claim away.
+const CHILD_NS: u64 = 90_000_000_000
+
+/// Why a page could not be captured, in words for the user.
+@derive(Eq, Show)
+priv enum Problem { Because(str) }
+
+/// Captures a claimed job, for `library.Library.run_next`. Safe to call from any thread.
+pub fn run(job: library.Job) -> Result<library.Evidence, str> needs { std.sys.Fs, std.sys.Process } {
+    match job.source {
+        .Link(url) => in_child_process(url, job.out)
+        .Image => {
+            let made: Result<library.Evidence, str> = try { .Ok(read_image(job.original, job.out)?) } catch {
+                std.sys.IoError { .. } => .Err("the image could not be read")
+                image.Error.PixelLimit { .. } => .Err("the image is too large")
+                _ => .Err("the image is damaged")
+            }
+            made
+        }
+    }
+}
+
+priv fn read_image(path: str, out: str) -> library.Evidence needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let picture = image.decode(std.sys.Fs.read(path)?, image.Caps {})?
+    save_shot(picture, out, 0)?
+    let palette = Palette.empty()
+    palette.add(picture)?
+    let (width, height) = shot_size(picture)
+    let media = library.Media { file: "shot-0.jpg", kind: "image", still: "shot-0.jpg", width, height }
+    library.Evidence { palette: palette.swatches(), shots: 1, form: "image", media: [media] }
+}
+
+/// WebKit needs a main thread, and a page can hang or crash it, so each page gets its own process:
+/// `magpie-page <url> <out>`, which is `capture.main` and sits beside this program.
+priv fn in_child_process(url: str, out: str) -> Result<library.Evidence, str> needs { std.sys.Process } {
+    try {
+        let child = std.sys.command(std.path.join(std.path.parent(std.sys.Process.self_path()?)?, "magpie-page"))
+        std.sys.arg(mut child, url)
+        std.sys.arg(mut child, out)
+        std.sys.timeout(mut child, CHILD_NS)
+        .Ok(std.json.decode<library.Evidence>(std.sys.Process.run(child)?.stdout)?)
+    } catch {
+        std.sys.Nonzero { output } => .Err(reason(output.stderr))
+        _ => .Err("the page took too long")
+    }
+}
+
+/// The child's last word. System frameworks may write to the same stream before it.
+priv fn reason(stderr: str) -> str {
+    let found = "the page crashed the web view"
+    for line in stderr.split("\n") { if line.starts_with(SAYS) { found = line[SAYS.len()..].clone() } }
+    found
+}
+
+const SAYS: str = "magpie: "
+
+/// The child. Prints the evidence, or the reason there is none.
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let (.Some(url), .Some(out)) = (std.sys.Env.arg(0), std.sys.Env.arg(1)) else {
+        std.sys.Stdio.eprintln("usage: magpie-page <url> <folder>")
+        return 2
+    }
+    provide { Web, Callbacks, Classes, objc.BlockSys, objc.DarwinBlockRuntime } {
+        start_clock()
+        let failed = try {
+            std.sys.Stdio.write_out("${std.json.encode(render(url, out)?)}\n")?
+            return 0
+        } catch {
+            Problem.Because(why) => why
+            std.sys.IoError { path, .. } => "cannot use $path"
+            _ => "the page could not be drawn"
+        }
+        std.sys.Stdio.eprintln("$SAYS$failed")
+        1
+    }
+}
+
+priv fn save_shot(picture: image.Image, out: str, index: u64) needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
+    let path = "$out/shot-$index.jpg"
+    if picture.w <= SHOT_WIDTH { return std.sys.Fs.write(path, image.jpeg_encode_420(picture, 86)?)? }
+    let (w, h) = shot_size(picture)
+    std.sys.Fs.write(path, image.jpeg_encode_420(image.resample(picture, w, h, .Bilinear)?, 86)?)?
+}
+
+priv fn shot_size(picture: image.Image) -> (u32, u32) {
+    if picture.w <= SHOT_WIDTH { (picture.w, picture.h) } else { (SHOT_WIDTH, scale(picture.h, SHOT_WIDTH, picture.w)) }
+}

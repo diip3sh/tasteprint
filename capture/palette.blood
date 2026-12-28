@@ -1,0 +1,83 @@
+namespace capture
+
+const COMMON: u64 = 6
+const ACCENTS: u64 = 3
+/// Colours closer than this read as the same colour.
+const SAME: f64 = 34.0
+/// An accent can be one small button, but not a few stray pixels.
+const SMALLEST_ACCENT: f64 = 0.0008
+/// Every picture is read at this size.
+const SAMPLE: u32 = 400
+
+@derive(Copy, Default)
+pub struct Colour { r: f64 = 0.0, g: f64 = 0.0, b: f64 = 0.0, pixels: f64 = 0.0 }
+
+/// Counts the colours of the pictures added to it.
+pub struct Palette {
+    /// Sums of the pixels that share the top five bits of each channel.
+    priv buckets: Vec<Colour>
+    priv total: f64 = 0.0
+}
+
+pub fn Palette.empty() -> Palette { Palette { buckets: [Colour {} for _ in 0..32768] } }
+
+pub fn Palette.add(mut p: Palette, picture: image.Image) fails { image.Error } {
+    let (w, h) = fit(picture, SAMPLE)
+    // Nearest keeps real colours. Averaging would invent ones that are not in the design.
+    let small = image.resample(picture, w, h, .Nearest)?
+    for at in 0..(small.pixels.len() / 4) {
+        let r = small.pixels[at * 4]
+        let g = small.pixels[at * 4 + 1]
+        let b = small.pixels[at * 4 + 2]
+        if small.pixels[at * 4 + 3] < 128 { continue }
+        let bucket = (r.to_u64() >> 3) * 1024 + (g.to_u64() >> 3) * 32 + (b.to_u64() >> 3)
+        p.buckets[bucket].r += r.to_f64()
+        p.buckets[bucket].g += g.to_f64()
+        p.buckets[bucket].b += b.to_f64()
+        p.buckets[bucket].pixels += 1.0
+        p.total += 1.0
+    }
+}
+
+/// The most common colours, plus vivid ones too rare to make that list, such as a single accent button.
+pub fn Palette.swatches(p: Palette) -> Vec<library.Swatch> {
+    let shades = [Colour { r: s.r / s.pixels, g: s.g / s.pixels, b: s.b / s.pixels, pixels: s.pixels }
+                  for s in p.buckets if s.pixels > 0.0]
+    shades.sort_by(|a, b| b.pixels.cmp(a.pixels))
+    // Largest first, so each colour keeps the exact value of its most common shade.
+    let colours: Vec<Colour> = []
+    for shade in shades {
+        let known = for at in 0..colours.len() {
+            if distance(colours[at], shade) < SAME {
+                colours[at].pixels += shade.pixels
+                break true
+            }
+        } else { false }
+        if !known { colours.push(shade) }
+    }
+    colours.sort_by(|a, b| b.pixels.cmp(a.pixels))
+    let accents = [c for c in colours[std.num.min(COMMON, colours.len())..]
+                   if c.pixels / p.total >= SMALLEST_ACCENT && vividness(c) > 90.0]
+    accents.sort_by(|a, b| vividness(b).cmp(vividness(a)))
+    accents.truncate(ACCENTS)
+    colours.truncate(COMMON)
+    for accent in accents { colours.push(accent) }
+    [library.Swatch { hex: hex(c), percent: 100.0 * c.pixels / p.total } for c in colours]
+}
+
+priv fn distance(a: Colour, b: Colour) -> f64 {
+    ((a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b)).sqrt()
+}
+
+priv fn vividness(c: Colour) -> f64 {
+    std.f64.max(c.r, std.f64.max(c.g, c.b)) - std.f64.min(c.r, std.f64.min(c.g, c.b))
+}
+
+priv fn hex(c: Colour) -> str {
+    let text = "#"
+    for channel in [c.r, c.g, c.b] {
+        let value = channel.round().to_u64()
+        for digit in [value / 16, value % 16] { text.push("0123456789abcdef"[digit..digit + 1]) }
+    }
+    text
+}

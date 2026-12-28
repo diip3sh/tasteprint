@@ -1,0 +1,83 @@
+namespace magpie
+
+test "a pasted link is found, and the rest is the note" {
+    assert link_in("", "https://a.com/x") == .Some(("https://a.com/x", ""))
+    assert link_in("", "  a.com ") == .Some(("a.com", ""))
+    // Copied together with its link, as from a message.
+    assert link_in("", "Look at this https://a.com/x nice\nnav") == .Some(("https://a.com/x", "Look at this nice nav"))
+    // Not a link with a note about another site.
+    assert link_in("linear like stripe.co", "linear like stripe.com") is .None
+    assert link_in("", "hello there") is .None
+    assert link_in("", "") is .None
+}
+
+test "a typed link is one after a space, not while it is typed" {
+    let before = ""
+    for now in ["s", "st", "stripe", "stripe.c", "stripe.co", "stripe.com"] {
+        assert link_in(if before.is_empty() { "x" } else { before }, now) is .None || now.len() > before.len() + 1
+        before = now.clone()
+    }
+    assert link_in("stripe.com", "stripe.com ") == .Some(("stripe.com", ""))
+    assert link_in("https://stripe.co", "https://stripe.com") is .None
+}
+
+priv fn at(unix: i64) -> std.time.DateTime { std.time.utc(std.time.Timestamp { ns: unix * 1_000_000_000 }) }
+
+test "days are said the way people say them" {
+    // 25 December 2026, 14:05.
+    let now = at(1798207500)
+    assert when(now, now) == When { day: "Today", time: "14:05" }
+    assert when(at(1798207500 - 86_400), now).day == "Yesterday"
+    assert when(at(1798207500 - 10 * 86_400), now).day == "15 Dec"
+    assert when(at(1798207500 - 365 * 86_400), now).day == "25 Dec 2025"
+}
+
+test "kinds, lengths and tags" {
+    assert [kind_filter(kind) for kind in ["website", "gallery", "type", "motion", "brand"]] == ["Websites", "Galleries", "Type", "Motion", "Brands"]
+    assert kind_name("tool") == "Tool" && kind_name("") == ""
+    assert minutes(8.4) == "0:08" && minutes(75.0) == "1:15"
+    assert tags_in("Large type, dark,, dark ") == ["large-type", "dark"]
+}
+
+priv fn save_of(note: str, link: str) -> library.Item {
+    library.Item {
+        id: 1, source: .Link(link.clone()), note: note.clone(), tags: [], description: "", created_at: 0, state: .Ready, captures: 1
+        evidence: library.Evidence { title: "Pricing for teams", shots: 1, text: "Plans that grow with you and your whole team" }, reading: .Waiting
+    }
+}
+
+test "the note comes first, then what it is" {
+    let item = save_of("type on the pricing page", "https://a.com/pricing")
+    let c = caption(item, 0, "Today", "")
+    assert c.first == "type on the pricing page" && c.yours && c.second == "Pricing for teams" && !c.quiet
+    item.reading = .Done(library.Reading { heading: "Three plans side by side", tags: ["light", "calm", "grid", "serif"] })
+    assert caption(item, 0, "Today", "").second == "Three plans side by side"
+    item.note = ""
+    let bare = caption(item, 0, "Today", "")
+    assert bare.first == "Three plans side by side" && !bare.yours && bare.second == "light, calm, grid"
+    item.reading = .Waiting
+    assert caption(item, 0, "Today", "").second == "Today"
+    item.own_tags = .Some(["zine"])
+    assert caption(item, 0, "Today", "").second == "zine"
+}
+
+test "a save says how far it is" {
+    let item = save_of("", "https://a.com/pricing")
+    item.evidence = library.Evidence {}
+    item.state = .Queued
+    assert caption(item, 0, "Today", "").first == "a.com/pricing"
+    assert caption(item, 0, "Today", "").second == "Waiting its turn"
+    item.state = .Capturing
+    assert caption(item, 34, "Today", "").second == "Capturing, 34 s"
+    item.state = .Failed("No answer")
+    item.note = "nav"
+    assert caption(item, 0, "Today", "").second == "a.com/pricing"
+}
+
+test "a search shows the words that it found, when nothing else does" {
+    let item = save_of("nav", "https://a.com/pricing")
+    assert caption(item, 0, "Today", "pricing").second == "Pricing for teams"
+    assert caption(item, 0, "Today", "whole").second == "…and your whole team"
+    // Only where a word begins.
+    assert caption(item, 0, "Today", "hole").second == "Pricing for teams"
+}

@@ -1,0 +1,55 @@
+namespace capture
+
+/// A light page with a grey ramp that would fill the palette if only size counted, and one small orange button.
+priv fn design(w: u32, h: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w {
+            let button = x * 20 < w && y * 20 < h
+            let grey = ((y * 16 / h) * 16).to_u8()
+            let (r, g, b) = if button { (255u8, 80u8, 0u8) } else if y * 2 < h { (250u8, 250u8, 250u8) } else { (grey - 100, grey - 100, grey - 100) }
+            pixels.push(r)
+            pixels.push(g)
+            pixels.push(b)
+            pixels.push(255)
+        }
+    }
+    image.Image { w, h, pixels }
+}
+
+test "the palette starts with the background and keeps a small accent" {
+    let palette = Palette.empty()
+    palette.add(design(400, 400))?
+    let hexes = [swatch.hex.clone() for swatch in palette.swatches()]
+    assert hexes[0] == "#fafafa"
+    assert hexes.contains("#ff5000")
+}
+
+test "an image becomes one shot no wider than the limit" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/out")?
+        std.sys.Fs.write("/original", image.png_encode(design(2880, 1000))?)?
+        let job = library.Job { id: 1, source: .Image, original: "/original", out: "/out" }
+        let evidence = match run(job) { .Ok(seen) => seen, .Err(_) => library.Evidence {} }
+        assert evidence.shots == 1
+        assert evidence.palette[0].hex == "#fafafa"
+        let shot = image.decode(std.sys.Fs.read("/out/shot-0.jpg")?, image.Caps {})?
+        assert shot.w == 1440
+        assert shot.h == 500
+        assert evidence.form == "image"
+        assert evidence.media == [library.Media { file: "shot-0.jpg", kind: "image", still: "shot-0.jpg", width: 1440, height: 500 }]
+    }
+}
+
+test "a damaged image says so" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.write("/original", b"\x89PNG but not really")?
+        let result = run(library.Job { id: 1, source: .Image, original: "/original", out: "/out" })
+        assert result == .Err("the image is damaged")
+    }
+}
+
+test "the reason is the child's last word, whatever the system wrote before it" {
+    assert reason("2026 WebKit[1]: noise\nmagpie: the site answered 403\n") == "the site answered 403"
+    assert reason("noise") == "the page crashed the web view"
+}

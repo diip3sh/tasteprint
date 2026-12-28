@@ -1,0 +1,277 @@
+namespace mac
+
+/// A `CMTime`: `value / scale` seconds.
+@repr(C) @derive(Copy)
+pub struct Moment { priv value: i64, priv scale: i32, priv flags: u32, priv epoch: i64 }
+
+/// A `CGRect`.
+@repr(C) @derive(Copy)
+pub struct Area { priv x: f64, priv y: f64, priv w: f64, priv h: f64 }
+
+/// AVFoundation plays a film and ImageIO reads a GIF. Both hand over frames that live on the graphics card.
+pub extern service Films {
+    /// What macOS makes between these two goes away with the second. The app's own loop would keep it for good.
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(pool: u64) = "objc_autoreleasePoolPop"
+    fn release(object: u64) = "CFRelease"
+    @objc("release") fn free(object: Obj)
+    @objc("retain") fn keep(object: Obj) -> Obj
+    @objc("new") fn make(cls: objc.ObjcClass) -> Obj
+    @objc("alloc") fn alloc(cls: objc.ObjcClass) -> Obj
+    @objc_class("NSString") fn string_class() -> objc.ObjcClass
+    @objc("stringWithUTF8String:") fn string(cls: objc.ObjcClass, text: std.ffi.CStr) -> Option<Obj>
+    @objc_class("NSNumber") fn number_class() -> objc.ObjcClass
+    @objc("numberWithInteger:") fn number(cls: objc.ObjcClass, value: i64) -> Obj
+    @objc("doubleValue") fn double(number: Obj) -> f64
+    @objc_class("NSMutableDictionary") fn dictionary_class() -> objc.ObjcClass
+    @objc("setObject:forKey:") fn set(dictionary: Obj, value: Obj, key: Obj)
+    @objc("objectForKey:") fn get(dictionary: Obj, key: Obj) -> Option<Obj>
+    @objc_class("NSURL") fn url_class() -> objc.ObjcClass
+    @objc("fileURLWithPath:") fn file_url(cls: objc.ObjcClass, path: Obj) -> Obj
+    @objc("count") fn count(list: Obj) -> u64
+    @objc("objectAtIndex:") fn nth(list: Obj, index: u64) -> Obj
+    @objc("firstObject") fn first(list: Obj) -> Option<Obj>
+
+    @objc_class("AVQueuePlayer") fn player_class() -> objc.ObjcClass
+    @objc_class("AVPlayerItem") fn item_class() -> objc.ObjcClass
+    @objc("playerItemWithURL:") fn item_at(cls: objc.ObjcClass, url: Obj) -> Obj
+    @objc_class("AVPlayerLooper") fn looper_class() -> objc.ObjcClass
+    @objc("playerLooperWithPlayer:templateItem:") fn looper(cls: objc.ObjcClass, player: Obj, item: Obj) -> Obj
+    @objc("disableLooping") fn stop_looping(looper: Obj)
+    @objc("loopingPlayerItems") fn copies(looper: Obj) -> Obj
+    @objc("outputs") fn outputs(item: Obj) -> Obj
+    @objc("currentItem") fn item(player: Obj) -> Option<Obj>
+    @objc("removeAllItems") fn empty(player: Obj)
+    @objc("asset") fn asset(item: Obj) -> Obj
+    @objc("tracksWithMediaType:") fn tracks(asset: Obj, kind: Obj) -> Obj
+    @objc_class("AVPlayerItemVideoOutput") fn output_class() -> objc.ObjcClass
+    @objc("initWithPixelBufferAttributes:") fn init_output(output: Obj, attributes: Obj) -> Obj
+    @objc("addOutput:") fn add_output(item: Obj, output: Obj)
+    @objc("setMuted:") fn set_muted(player: Obj, yes: bool)
+    @objc("setVolume:") fn set_volume(player: Obj, volume: f32)
+    @objc("setPreventsDisplaySleepDuringVideoPlayback:") fn keep_awake(player: Obj, yes: bool)
+    @objc("setAutomaticallyWaitsToMinimizeStalling:") fn wait_for_more(player: Obj, yes: bool)
+    @objc("play") fn play(player: Obj)
+    @objc("pause") fn pause(player: Obj)
+    @objc("currentTime") fn now(player: Obj) -> Moment
+    @objc("status") fn status(item: Obj) -> i64
+    @objc("hasNewPixelBufferForItemTime:") fn has_new(output: Obj, move at: Moment) -> bool
+    @objc("copyPixelBufferForItemTime:itemTimeForDisplay:") fn copy(output: Obj, move at: Moment, mut shown: Moment) -> Option<Obj>
+    @objc("seekToTime:toleranceBefore:toleranceAfter:") fn seek(player: Obj, move to: Moment, move before: Moment, move after: Moment)
+
+    fn source(url: Obj, options: u64) -> u64 = "CGImageSourceCreateWithURL"
+    fn frames(source: u64) -> u64 = "CGImageSourceGetCount"
+    fn frame(source: u64, index: u64, options: u64) -> u64 = "CGImageSourceCreateImageAtIndex"
+    fn about(source: u64, index: u64, options: u64) -> Option<Obj> = "CGImageSourceCopyPropertiesAtIndex"
+    fn width(image: u64) -> u64 = "CGImageGetWidth"
+    fn height(image: u64) -> u64 = "CGImageGetHeight"
+    fn colours() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn canvas(data: u64, w: u64, h: u64, bits: u64, row: u64, space: u64, info: u32) -> u64 = "CGBitmapContextCreate"
+    fn clear(canvas: u64, move r: Area) = "CGContextClearRect"
+    fn draw(canvas: u64, move r: Area, image: u64) = "CGContextDrawImage"
+    @objc_class("IOSurface") fn surface_class() -> objc.ObjcClass
+    @objc("initWithProperties:") fn init_surface(surface: Obj, properties: Obj) -> Obj
+    @objc("lockWithOptions:seed:") fn lock(surface: Obj, options: u32, seed: Option<Obj>) -> i32
+    @objc("unlockWithOptions:seed:") fn unlock(surface: Obj, options: u32, seed: Option<Obj>) -> i32
+    @objc("baseAddress") fn memory(surface: Obj) -> u64
+    @objc("bytesPerRow") fn row(surface: Obj) -> i64
+
+    @objc_class("NSRunLoop") fn loop_class() -> objc.ObjcClass
+    @objc("currentRunLoop") fn run_loop(cls: objc.ObjcClass) -> Obj
+    @objc("runMode:beforeDate:") fn run(run_loop: Obj, mode: Obj, until: Obj) -> bool
+    @objc_class("NSDate") fn date_class() -> objc.ObjcClass
+    @objc("dateWithTimeIntervalSinceNow:") fn from_now(cls: objc.ObjcClass, seconds: f64) -> Obj
+}
+
+priv fn name(text: str) -> Obj needs { Films } {
+    provide { std.mem.Arena } {
+        let made = Films.string(Films.string_class(), std.ffi.CStr.from_str(text) ?? c"")
+        made ?? Films.make(Films.string_class())
+    }
+}
+
+priv fn wishes(all: Vec<(str, i64)>) -> Obj needs { Films } {
+    let made = Films.make(Films.dictionary_class())
+    for (key, value) in all { Films.set(made, Films.number(Films.number_class(), value), name(key)) }
+    made
+}
+
+/// `BGRA`, the order the graphics card reads fastest.
+const BGRA: i64 = 0x42475241
+
+priv fn moment(seconds: f64) -> Moment { Moment { value: (seconds * 600.0).to_i64(), scale: 600, flags: 1, epoch: 0 } }
+priv fn Moment.seconds(m: Moment) -> f64 { if m.scale <= 0 { 0.0 } else { m.value.to_f64() / m.scale.to_f64() } }
+
+/// A film that goes round without a gap. Nothing of it is on screen by itself.
+@derive(Copy)
+pub struct Film { player: Obj, looper: Obj, wish: Obj }
+
+/// It is silent and stands still. Its frames will be `w` by `h` pixels.
+pub fn Film.open(path: str, w: u64, h: u64) -> Film needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    let player = Films.make(Films.player_class())
+    Films.set_muted(player, true)
+    Films.set_volume(player, 0.0)
+    // A Mac should still go to sleep on a page that is left open.
+    Films.keep_awake(player, false)
+    // The file is on this Mac, so there is nothing to wait for.
+    Films.wait_for_more(player, false)
+    let item = Films.item_at(Films.item_class(), Films.file_url(Films.url_class(), name(path)))
+    let looper = Films.keep(Films.looper(Films.looper_class(), player, item))
+    let wish = wishes([("PixelFormatType", BGRA), ("MetalCompatibility", 1), ("Width", w.to_i64()), ("Height", h.to_i64())])
+    let shared = Films.make(Films.dictionary_class())
+    Films.set(wish, shared, name("IOSurfaceProperties"))
+    Films.free(shared)
+    Film { player, looper, wish }
+}
+
+pub fn Film.close(film: Film) needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    Films.pause(film.player)
+    Films.stop_looping(film.looper)
+    Films.empty(film.player)
+    for part in [film.looper, film.player, film.wish] { Films.free(part) }
+}
+
+/// Whether it can start. The player takes turns between a few copies of the film, which are only there when it is
+/// ready, and each of them needs its own way out.
+pub fn Film.ready(film: Film) -> bool needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    let copies = Films.copies(film.looper)
+    for index in 0u64..Films.count(copies) {
+        let copy = Films.nth(copies, index)
+        if Films.count(Films.outputs(copy)) > 0 { continue }
+        let output = Films.init_output(Films.alloc(Films.output_class()), film.wish)
+        Films.add_output(copy, output)
+        Films.free(output)
+    }
+    if Films.item(film.player) is .Some(item) { Films.status(item) == 1 && Films.count(Films.outputs(item)) > 0 } else { false }
+}
+
+pub fn Film.has_sound(film: Film) -> bool needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    if Films.item(film.player) is .Some(item) { Films.count(Films.tracks(Films.asset(item), name("soun"))) > 0 } else { false }
+}
+
+pub fn Film.play(film: Film) needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    Films.play(film.player)
+}
+pub fn Film.pause(film: Film) needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    Films.pause(film.player)
+}
+
+pub fn Film.make_loud(film: Film, yes: bool) needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    Films.set_volume(film.player, if yes { 1.0 } else { 0.0 })
+    Films.set_muted(film.player, !yes)
+}
+
+/// How many seconds into it.
+pub fn Film.now(film: Film) -> f64 needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    Films.now(film.player).seconds()
+}
+
+/// To exactly this moment. Another call before it is there takes its place.
+pub fn Film.go(film: Film, seconds: f64) needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    Films.seek(film.player, moment(seconds), moment(0.0), moment(0.0))
+}
+
+/// The frame for this moment, a `CVPixelBuffer`, or nothing when that is still the last one. `let_go` of it after use.
+/// With it comes the moment it belongs to: shortly after `go` that can still be the one before.
+pub fn Film.frame(film: Film) -> Option<(u64, f64)> needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    let found: Option<(u64, f64)> = .None
+    if Films.item(film.player) is .Some(item) && Films.first(Films.outputs(item)) is .Some(output) {
+        let at = Films.now(film.player)
+        let shown = moment(0.0)
+        if Films.has_new(output, at) && Films.copy(output, at, mut shown) is .Some(frame) { found = .Some((frame.raw, shown.seconds())) }
+    }
+    found
+}
+
+pub fn let_go(frame: u64) needs { Films } { Films.release(frame) }
+
+/// A GIF, one frame after the other.
+pub struct Gif { source: u64, w: u64, h: u64, at: u64, surfaces: Vec<Obj>, waits: Vec<u64> }
+
+pub fn Gif.open(path: str) -> Option<Gif> needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    let made: Option<Gif> = .None
+    let source = Films.source(Films.file_url(Films.url_class(), name(path)), 0)
+    let first = if source == 0 { 0 } else { Films.frame(source, 0, 0) }
+    if first != 0 {
+        let w = Films.width(first)
+        let h = Films.height(first)
+        Films.release(first)
+        let wish = wishes([("IOSurfaceWidth", w.to_i64()), ("IOSurfaceHeight", h.to_i64()), ("IOSurfaceBytesPerElement", 4), ("IOSurfacePixelFormat", BGRA)])
+        // Three take turns, so the one that is on show is never the one that is drawn.
+        let surfaces = [Films.init_surface(Films.alloc(Films.surface_class()), wish) for _ in 0..3]
+        Films.free(wish)
+        let waits = [wait_of(source, index) for index in 0u64..Films.frames(source)]
+        made = .Some(Gif { source, w, h, at: 0, surfaces, waits })
+    } else if source != 0 { Films.release(source) }
+    made
+}
+
+pub fn Gif.close(gif: Gif) needs { Films } {
+    for surface in gif.surfaces { Films.free(surface) }
+    Films.release(gif.source)
+}
+
+/// How long a frame stays, in nanoseconds. Browsers show anything under 20 ms for 100 ms.
+priv fn wait_of(source: u64, index: u64) -> u64 needs { Films } {
+    let .Some(about) = Films.about(source, index, 0) else { return 100_000_000 }
+    let seconds = 0.0
+    if Films.get(about, name("{GIF}")) is .Some(gif) && Films.get(gif, name("UnclampedDelayTime")) is .Some(n) { seconds = Films.double(n) }
+    Films.release(about.raw)
+    if seconds < 0.02 { 100_000_000 } else { (seconds * 1_000_000_000.0).to_u64() }
+}
+
+/// Draws the next frame. It is an `IOSurface` with its colours multiplied by their alpha, and stays for this many
+/// nanoseconds. The GIF keeps it.
+pub fn Gif.next(mut gif: Gif) -> Option<(u64, u64)> needs { Films } {
+    let index = gif.at % gif.waits.len()
+    let surface = gif.surfaces[gif.at % 3]
+    gif.at += 1
+    let wait = gif.waits[index]
+    let (w, h, source) = (gif.w, gif.h, gif.source)
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    let picture = Films.frame(source, index, 0)
+    if picture == 0 { Option<(u64, u64)>.None } else {
+        let all = Area { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }
+        let _ = Films.lock(surface, 0, .None)
+        let space = Films.colours()
+        // BGRA with the alpha first in memory order, already multiplied.
+        let canvas = Films.canvas(Films.memory(surface), w, h, 8, Films.row(surface).to_u64(), space, 0x2002)
+        Films.clear(canvas, all)
+        Films.draw(canvas, all, picture)
+        Films.release(canvas)
+        Films.release(space)
+        let _ = Films.unlock(surface, 0, .None)
+        Films.release(picture)
+        .Some((surface.raw, wait))
+    }
+}
+
+/// Lets macOS work for a moment, as the app's own loop does. For tests, which have none.
+pub fn breathe(seconds: f64) needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    let _ = Films.run(Films.run_loop(Films.loop_class()), name("kCFRunLoopDefaultMode"), Films.from_now(Films.date_class(), seconds))
+}

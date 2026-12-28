@@ -1,0 +1,236 @@
+namespace magpie
+
+/// One thing to look at on the page of a save: a picture, a GIF that moves, or a film with its key frames.
+pub struct Thing {
+    /// The still that stands for it.
+    still: str
+    /// The file that moves, if it does.
+    moving: str = ""
+    film: bool = false
+    caption: str = ""
+    /// Width for each unit of height.
+    shape: f32 = SCREEN
+    /// How wide the file is, if that is known.
+    wide: f32 = 0.0
+    /// Of a film: how long it is, and when its still was taken.
+    seconds: f64 = 0.0
+    at: f64 = 0.0
+    /// The key frames of a film in their order, its own still among them.
+    frames: Vec<Frame> = []
+}
+
+pub struct Frame { path: str, at: f64 }
+
+/// The shape of a screen, which is what most pages are captured as.
+const SCREEN: f32 = 1.6
+
+/// What a save has to show, the most telling first. A film and its key frames are one thing.
+fn things(l: library.Library, item: library.Item) -> Vec<Thing> {
+    let media = item.evidence.media
+    if media.is_empty() { return [Thing { still: l.shot(item.id, index) } for index in 0..item.evidence.shots] }
+    let films = [m.file.clone() for m in media if m.kind == "video"]
+    let out: Vec<Thing> = []
+    for m in media {
+        if films.contains(m.frame_of) { continue }
+        let film = m.kind == "video"
+        let thing = Thing {
+            still: l.file(item.id, m.still)
+            moving: if m.file == m.still { "" } else { l.file(item.id, m.file) }
+            film, caption: m.caption.clone(), seconds: m.seconds, at: m.at
+            wide: m.width.to_f32()
+            shape: if m.width > 0 && m.height > 0 { m.width.to_f32() / m.height.to_f32() } else { SCREEN }
+        }
+        if film {
+            for f in media { if f.frame_of == m.file { thing.frames.push(Frame { path: l.file(item.id, f.still), at: f.at }) } }
+            if !thing.frames.is_empty() { thing.frames.push(Frame { path: thing.still.clone(), at: m.at }) }
+            thing.frames.sort_by { a, b => if a.at < b.at { .Less } else { .Greater } }
+        }
+        out.push(thing)
+    }
+    out
+}
+
+/// A picture on the graphics card. `None` if the file could not be read.
+pub struct Picture {
+    path: str
+    /// Which capture of the save it shows.
+    capture: i64
+    /// How high it was wanted, in pixels.
+    high: u32
+    image: Option<ui.ImageId>
+    shape: f32 = SCREEN
+}
+
+/// Dots for a save without a picture, in the size of its card, within the line around it.
+pub struct Dots { size: ui.Size, seconds: Option<u64>, dark: bool, image: ui.ImageId }
+
+/// Pictures that nothing shows any more go when there are more than this.
+const KEPT_PICTURES: u64 = 160
+/// Pixels for the picture of an open save, and for the small ones under it.
+const FULL: u32 = 1280
+const SMALL: u32 = 96
+
+priv struct Want { path: str, capture: i64, high: u32, face: bool = false, cut: bool = false }
+
+/// The best picture there is of a file. A sharper or a smaller one stands in until the right one is there.
+fn picture(s: App, item: library.Item, path: str, high: u32) -> Option<Picture> {
+    if !settled(item) { return .None }
+    let best: Option<Picture> = .None
+    for p in s.pictures {
+        if p.path != path || p.capture != item.captures || p.image is .None { continue }
+        if p.high == high { return .Some(p.clone()) }
+        if best is .Some(b) && b.high >= p.high { continue }
+        best = .Some(p.clone())
+    }
+    best
+}
+
+/// How high the picture of a card has to be, in pixels, when the card is `wide` points wide. In steps, so that a window
+/// that is made wider does not need all of them again at every point.
+fn pixels_for(shape: f32, wide: f32) -> u32 {
+    let w = (wide / 20.0).ceil() * 20.0 * SHARP.to_f32()
+    // Only the middle of a very wide one is shown.
+    std.num.min((w / std.num.min(shape, WIDEST)).ceil().to_u32(), FULL)
+}
+
+/// The missing pictures, the most urgent first.
+priv fn wanted(s: App) -> Vec<Want> {
+    let out: Vec<Want> = []
+    if s.open is .Some(item) {
+        if !settled(item) { return out }
+        let all = things(s.shelf, item)
+        let shown = std.num.min(s.file, all.len())
+        for at in [shown, shown + 1] { if at < all.len() { out.push(Want { path: all[at].still.clone(), capture: item.captures, high: FULL }) } }
+        for thing in all {
+            if thing.frames.is_empty() { out.push(Want { path: thing.still.clone(), capture: item.captures, high: SMALL }) }
+            for frame in thing.frames { out.push(Want { path: frame.path.clone(), capture: item.captures, high: SMALL }) }
+        }
+        for thing in all { out.push(Want { path: thing.still.clone(), capture: item.captures, high: FULL }) }
+        return out
+    }
+    // First what is in sight, then what is just outside it.
+    for near in [true, false] {
+        for place in s.places {
+            let seen = place.rect.y < s.size.h && place.rect.y + place.rect.h > 0.0
+            if seen != near { continue }
+            let .Some(at) = place_in(s, place.id) else { continue }
+            let item = s.items[at]
+            let front = s.fronts[at]
+            if !settled(item) || front.still.is_empty() { continue }
+            out.push(Want { path: front.still.clone(), capture: item.captures, high: pixels_for(shape_at(s, at), place.rect.w - 2.0) })
+            if !front.face.is_empty() { out.push(Want { path: front.face.clone(), capture: item.captures, high: FACE_PIXELS, face: true, cut: front.cut }) }
+        }
+    }
+    out
+}
+
+/// Puts one missing picture on the graphics card. One at a time, so the window stays quick.
+fn load_picture(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    let missing = wanted(s)
+    for want in missing {
+        if has(s.pictures, want) { continue }
+        let picture = Picture { path: want.path.clone(), capture: want.capture, high: want.high, image: .None }
+        if read_picture(want) is .Some(small) {
+            picture.shape = small.w.to_f32() / small.h.to_f32()
+            let _ = r.with_window(.Library) { mut w => picture.image = .Some(w.upload_image(small.pixels, small.w.to_u64(), small.h.to_u64())) }
+        }
+        s.pictures.push(picture)
+        return true
+    }
+    if s.pictures.len() > KEPT_PICTURES {
+        let kept: Vec<Picture> = []
+        let old = std.mem.replace(mut s.pictures, [])
+        for picture in move old {
+            let needed = false
+            for want in missing { if same(picture, want) { needed = true } }
+            if needed { kept.push(move picture) } else if picture.image is .Some(id) {
+                let _ = r.with_window(.Library) { mut w => w.release_image(id) }
+            }
+        }
+        s.pictures = move kept
+    }
+    false
+}
+
+priv fn has(pictures: Vec<Picture>, want: Want) -> bool {
+    for picture in pictures { if same(picture, want) { return true } }
+    false
+}
+
+priv fn same(p: Picture, w: Want) -> bool { p.high == w.high && p.capture == w.capture && p.path == w.path }
+
+/// A picture no higher than it is wanted, or the image of a maker.
+priv fn read_picture(want: Want) -> Option<image.Image> needs { std.sys.Fs } {
+    try {
+        if want.face { read_face(want.path, want.cut)? } else { .Some(smaller(image.decode(std.sys.Fs.read(want.path)?, image.Caps {})?, want.high)?) }
+    } catch { _ => .None }
+}
+
+fn smaller(move full: image.Image, high: u32) -> image.Image fails { image.Error } {
+    if full.h <= high { return full }
+    let width = (full.w.to_u64() * high.to_u64() / full.h.to_u64()).to_u32()
+    image.resample(full, std.num.max(width, 1), high, .Bilinear)?
+}
+
+/// The icons and the bird, in the colours of the theme.
+fn load_art(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost } {
+    if s.art is .Some(art) && art.dark == s.dark { return false }
+    let done = false
+    let old = std.mem.replace(mut s.art, .None)
+    let _ = r.with_window(.Library) { mut w =>
+        if move old is .Some(art) { drop_art(mut w, move art) }
+        s.art = make_art(mut w, s.dark)
+        done = s.art is .Some(_)
+    }
+    done
+}
+
+/// The dots that the library needs now. They change once a second while a save is captured.
+fn load_dots(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost } {
+    let needed: Vec<(ui.Size, Option<u64>)> = []
+    if s.open is .Some(item) {
+        if !settled(item) { needed.push((inside(stage(s, item)), busy_for(s, item))) }
+    } else {
+        for place in s.places {
+            if place_in(s, place.id) is .Some(at) && !settled(s.items[at]) { needed.push((inside(place.rect), busy_for(s, s.items[at]))) }
+        }
+    }
+    let changed = false
+    let kept: Vec<Dots> = []
+    let _ = r.with_window(.Library) { mut w =>
+        for (size, seconds) in needed {
+            if dots_for(s, size, seconds) is .Some(_) { continue }
+            let made = dots(size, seconds, s.dark)
+            s.dots.push(Dots { size, seconds, dark: s.dark, image: w.upload_image(made.pixels, made.w.to_u64(), made.h.to_u64()) })
+            changed = true
+        }
+        if changed {
+            for old in s.dots {
+                let used = old.dark == s.dark && s.fading(old)
+                for (size, seconds) in needed { if old.size == size && old.seconds == seconds && old.dark == s.dark { used = true } }
+                if used { kept.push(old.clone()) } else { w.release_image(old.image) }
+            }
+            s.dots = kept
+        }
+    }
+    changed
+}
+
+/// How long it has been capturing, or nothing while it waits its turn.
+fn busy_for(s: App, item: library.Item) -> Option<u64> { if item.state is .Capturing { .Some(waited(s, item.id)) } else { .None } }
+
+/// The last dots stay a little longer, to fade off the picture that takes their place.
+priv fn App.fading(s: App, d: Dots) -> bool {
+    for id in s.arrived { if place_of(s, id) is .Some(rect) && inside(rect) == d.size { return true } }
+    false
+}
+
+fn dots_for(s: App, size: ui.Size, seconds: Option<u64>) -> Option<ui.ImageId> {
+    for d in s.dots { if d.size == size && d.seconds == seconds && d.dark == s.dark { return .Some(d.image) } }
+    .None
+}
+
+fn whole(size: ui.Size) -> ui.Size { ui.Size { w: size.w.round(), h: size.h.round() } }
+
+/// Within the line around it.
+fn inside(r: ui.Rect) -> ui.Size { whole(ui.Size { w: r.w - 2.0, h: r.h - 2.0 }) }

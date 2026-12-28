@@ -1,0 +1,177 @@
+namespace capture
+
+/// The size of a picture scaled down to fit a square, never up.
+priv fn fit(picture: image.Image, side: u32) -> (u32, u32) {
+    let longest = std.num.max(picture.w, picture.h)
+    if longest <= side { return (picture.w, picture.h) }
+    (scale(picture.w, side, longest), scale(picture.h, side, longest))
+}
+
+priv fn scale(n: u32, to: u32, from_: u32) -> u32 {
+    std.num.max((n.to_u64() * to.to_u64() / from_.to_u64()).to_u32(), 1)
+}
+
+@derive(Copy, Eq, Show)
+priv struct Area { x: u32, y: u32, w: u32, h: u32 }
+
+priv fn cut(picture: image.Image, area: Area) -> image.Image {
+    let pixels = std.bytes.Bytes.with_capacity(area.w.to_u64() * area.h.to_u64() * 4)
+    for row in area.y..area.y + area.h {
+        let from_ = (row.to_u64() * picture.w.to_u64() + area.x.to_u64()) * 4
+        pixels.push_bytes(picture.pixels.view_of()[from_..from_ + area.w.to_u64() * 4])
+    }
+    image.Image { w: area.w, h: area.h, pixels: std.bytes.Bytes.into_vec(move pixels) }
+}
+
+/// How much there is to see in a picture: 0 for one flat colour, above 10 for a busy one. It is judged from a small
+/// copy, so grain and dots count for little, while type and shapes someone could make out count for much.
+priv fn detail(picture: image.Image) -> f64 fails { image.Error } { steps(picture, 0.0)? }
+
+/// The same for a frame of a video, where a blur between two scenes can be busy too. Only sharp things have steps
+/// this large between neighbours. The rest of the detail decides between frames that have none.
+priv fn clarity(picture: image.Image) -> f64 fails { image.Error } { steps(picture, 40.0)? + 0.1 * steps(picture, 0.0)? }
+
+/// The mean difference in light between neighbours in a small copy, without those below `least`.
+priv fn steps(picture: image.Image, least: f64) -> f64 fails { image.Error } {
+    let (w, h) = fit(picture, 128)
+    let small = image.resample(picture, w, h, .Box)?
+    let total = 0.0
+    for y in 0..h {
+        for x in 0..w {
+            let here = light(small, x, y)
+            let right = if x + 1 < w { (here - light(small, x + 1, y)).abs() } else { 0.0 }
+            let below = if y + 1 < h { (here - light(small, x, y + 1)).abs() } else { 0.0 }
+            if right >= least { total += right }
+            if below >= least { total += below }
+        }
+    }
+    total / (w.to_f64() * h.to_f64())
+}
+
+/// Below this a picture is an empty page, a loader or a black frame.
+const BLANK: f64 = 0.35
+
+priv fn light(p: image.Image, x: u32, y: u32) -> f64 {
+    let at = (y.to_u64() * p.w.to_u64() + x.to_u64()) * 4
+    0.3 * p.pixels[at].to_f64() + 0.59 * p.pixels[at + 1].to_f64() + 0.11 * p.pixels[at + 2].to_f64()
+}
+
+/// How different two pictures look, as the mean distance between their colours: 0 to 255.
+priv fn difference(a: image.Image, b: image.Image) -> f64 fails { image.Error } {
+    let one = image.resample(a, 48, 48, .Box)?
+    let other = image.resample(b, 48, 48, .Box)?
+    let total = 0.0
+    for at in 0..one.pixels.len() { total += (one.pixels[at].to_f64() - other.pixels[at].to_f64()).abs() }
+    // A quarter of the bytes are alpha, which never differs.
+    total / (one.pixels.len().to_f64() * 0.75)
+}
+
+/// Below this two moments of a video show the same thing.
+const ALIKE: f64 = 4.0
+/// Below this two pictures are the same one, perhaps in another size.
+const TWIN: f64 = 1.2
+
+/// How different two pictures are where they differ the most, judged tile by tile: 0 to 255. A small thing missing from
+/// a large picture hardly shows in `difference`.
+priv fn worst(a: image.Image, b: image.Image) -> f64 fails { image.Error } {
+    let tiles: Vec<f64> = [0.0 for _ in 0u64..256]
+    let one = image.resample(a, 96, 96, .Box)?
+    let other = image.resample(b, 96, 96, .Box)?
+    for at in 0..one.pixels.len() {
+        let cell = at / 4
+        tiles[cell / 96 / 6 * 16 + cell % 96 / 6] += (one.pixels[at].to_f64() - other.pixels[at].to_f64()).abs()
+    }
+    let most = 0.0
+    for tile in tiles { most = std.f64.max(most, tile / (6.0 * 6.0 * 3.0)) }
+    most
+}
+
+/// Below this no part of a picture is missing from another. Two scales of one drawing stay under 9, and a missing
+/// picture is above 15.
+const COMPLETE: f64 = 12.0
+
+/// Pictures with see-through parts are shown on white, or on black when what they show is itself light.
+priv fn flat(picture: image.Image) -> image.Image fails { image.Error } {
+    let clear = false
+    let seen = 0.0
+    let sum = 0.0
+    for at in 0..picture.pixels.len() / 4 {
+        let alpha = picture.pixels[at * 4 + 3].to_f64()
+        if alpha < 250.0 { clear = true }
+        sum += alpha * (picture.pixels[at * 4].to_f64() + picture.pixels[at * 4 + 1].to_f64() + picture.pixels[at * 4 + 2].to_f64()) / 3.0
+        seen += alpha
+    }
+    if !clear { return picture.clone() }
+    image.flatten_rgba(picture, if seen > 0.0 && sum / seen > 200.0 { 0x101010 } else { 0xffffff })?
+}
+
+/// The parts of a canvas that stand apart on its background, the largest first.
+priv fn islands(canvas: image.Image) -> Vec<Area> fails { image.Error } {
+    let (w, h) = fit(canvas, 320)
+    let small = image.resample(canvas, w, h, .Nearest)?
+    let cells = w.to_u64() * h.to_u64()
+    // The background is the colour of the corner pixel: Figma leaves a margin around what it fits into view.
+    let land: Vec<bool> = [differs(small.pixels.view_of(), at * 4, 0) for at in 0..cells]
+    let areas: Vec<Area> = []
+    for start in 0..cells {
+        if !land[start] { continue }
+        let left = w
+        let right: u32 = 0
+        let top = h
+        let bottom: u32 = 0
+        let waiting: Vec<u64> = [start]
+        land[start] = false
+        while (try waiting.pop()).ok() is .Some(at) {
+            let x = (at % w.to_u64()).to_u32()
+            let y = (at / w.to_u64()).to_u32()
+            left = std.num.min(left, x)
+            right = std.num.max(right, x)
+            top = std.num.min(top, y)
+            bottom = std.num.max(bottom, y)
+            // Things two cells apart belong together, such as a frame and its label.
+            for ny in y - std.num.min(y, 2)..std.num.min(y + 3, h) {
+                for nx in x - std.num.min(x, 2)..std.num.min(x + 3, w) {
+                    let next = ny.to_u64() * w.to_u64() + nx.to_u64()
+                    if land[next] {
+                        land[next] = false
+                        waiting.push(next)
+                    }
+                }
+            }
+        }
+        areas.push(grown(Area { x: left, y: top, w: right - left + 1, h: bottom - top + 1 }, canvas, w))
+    }
+    areas.sort_by(|a, b| (b.w.to_u64() * b.h.to_u64()).cmp(a.w.to_u64() * a.h.to_u64()))
+    areas
+}
+
+/// An area found on a copy `small` wide, on the canvas itself and without background at its edges.
+priv fn grown(area: Area, canvas: image.Image, small: u32) -> Area {
+    // The copy skips pixels, so the edge may be up to one of its cells further out.
+    let cell = canvas.w / small + 1
+    let left = scale(area.x, canvas.w, small) - std.num.min(scale(area.x, canvas.w, small), cell)
+    let top = scale(area.y, canvas.w, small) - std.num.min(scale(area.y, canvas.w, small), cell)
+    let right = std.num.min(scale(area.x + area.w, canvas.w, small) + cell, canvas.w)
+    let bottom = std.num.min(scale(area.y + area.h, canvas.w, small) + cell, canvas.h)
+    while left + 1 < right && is_bare(canvas, Area { x: left, y: top, w: 1, h: bottom - top }) { left += 1 }
+    while right > left + 1 && is_bare(canvas, Area { x: right - 1, y: top, w: 1, h: bottom - top }) { right -= 1 }
+    while top + 1 < bottom && is_bare(canvas, Area { x: left, y: top, w: right - left, h: 1 }) { top += 1 }
+    while bottom > top + 1 && is_bare(canvas, Area { x: left, y: bottom - 1, w: right - left, h: 1 }) { bottom -= 1 }
+    Area { x: left, y: top, w: right - left, h: bottom - top }
+}
+
+/// Is there only background in this area?
+priv fn is_bare(canvas: image.Image, area: Area) -> bool {
+    for y in area.y..area.y + area.h {
+        for x in area.x..area.x + area.w {
+            if differs(canvas.pixels.view_of(), (y.to_u64() * canvas.w.to_u64() + x.to_u64()) * 4, 0) { return false }
+        }
+    }
+    true
+}
+
+priv fn differs(pixels: [u8], a: u64, b: u64) -> bool {
+    let most: i64 = 0
+    for channel in 0..3 { most = std.num.max(most, (pixels[a + channel].to_i64() - pixels[b + channel].to_i64()).abs()) }
+    most > 5
+}

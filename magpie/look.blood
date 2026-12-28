@@ -1,0 +1,201 @@
+namespace magpie
+
+/// The colours of one theme, by the names they have in `design/direction.md`. Nothing else is used.
+@derive(Copy)
+pub struct Look {
+    dark: bool
+    page: ui.Color
+    raised: ui.Color
+    hover: ui.Color
+    selected: ui.Color
+    line: ui.Color
+    line_raised: ui.Color
+    line_strong: ui.Color
+    text: ui.Color
+    second: ui.Color
+    third: ui.Color
+    wing: ui.Color
+    danger: ui.Color
+    /// Behind a filter and the search field, and the same with the pointer on it.
+    pill: ui.Color
+    pill_over: ui.Color
+    /// The disc of a round button: text at 14% on the page, and at 20% with the pointer on it.
+    disc: ui.Color
+    disc_over: ui.Color
+}
+
+fn look(dark: bool) -> Look {
+    if dark {
+        Look {
+            dark, page: rgb(0x111110), raised: rgb(0x1B1B1A), hover: rgb(0x232321), selected: rgb(0x2B2B29)
+            line: rgb(0x292928), line_raised: rgb(0x323231), line_strong: rgb(0x545453)
+            text: rgb(TEXT_DARK), second: rgb(0xA8A6A1), third: rgb(0x8B8984), wing: rgb(WING_DARK), danger: rgb(0xEF8A76)
+            pill: rgb(0x232321), pill_over: rgb(0x2B2B29), disc: rgb(0x30302F), disc_over: rgb(0x3D3D3C)
+        }
+    } else {
+        Look {
+            dark, page: rgb(0xF7F7F5), raised: rgb(0xFFFFFF), hover: rgb(0xEEEEEB), selected: rgb(0xE6E6E2)
+            line: rgb(0xDEDEDD), line_raised: rgb(0xE6E6E6), line_strong: rgb(0xADADAC)
+            text: rgb(TEXT_LIGHT), second: rgb(0x5C5A55), third: rgb(0x6B6964), wing: rgb(WING_LIGHT), danger: rgb(0xB23A24)
+            pill: rgb(0xEBEBE8), pill_over: rgb(0xE2E2DE), disc: rgb(0xD8D8D6), disc_over: rgb(0xCBCBC9)
+        }
+    }
+}
+
+// The ones that are also used to draw pictures.
+const TEXT_DARK: u32 = 0xEEEDEA
+const TEXT_LIGHT: u32 = 0x1B1A18
+const WING_DARK: u32 = 0x6FA8F5
+const WING_LIGHT: u32 = 0x1D5FC2
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+// The screen mixes colours by their light, not by how they look, and design is about how they look. These say how much
+// of a colour lets the right share of it be seen.
+
+const WHITE: ui.Color = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+
+/// From light to how bright it looks, both from 0 to 1, and back.
+priv fn seen(c: f32) -> f32 { if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.pow(1.0 / 2.4) - 0.055 } }
+priv fn light(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).pow(2.4) } }
+
+/// How opaque `ink` has to be on this ground to look like `share` of it.
+fn looks_like(share: f32, ink: ui.Color, ground: ui.Color) -> f32 {
+    if (ink.g - ground.g).abs() < 0.001 { return share }
+    std.num.clamp((light(seen(ground.g) + (seen(ink.g) - seen(ground.g)) * share) - ground.g) / (ink.g - ground.g), 0.0, 1.0)
+}
+
+/// Black that takes `share` of the brightness from the picture it lies on.
+fn black(share: f32) -> ui.Color { ui.Color.from_rgb(0, 1.0 - light(1.0 - share)) }
+
+fn hex_of(c: ui.Color) -> u32 { eight_bits(c.r) * 65536 + eight_bits(c.g) * 256 + eight_bits(c.b) }
+priv fn eight_bits(part: f32) -> u32 { (seen(part) * 255.0 + 0.5).to_u32() }
+
+/// `#rrggbb`, as the library writes it.
+fn colour_of(hex: str) -> ui.Color {
+    let value: u32 = 0
+    for c in std.text.ascii_lower_str(hex).chars() {
+        if c >= '0' && c <= '9' { value = value * 16 + (c - '0') }
+        if c >= 'a' && c <= 'f' { value = value * 16 + (c - 'a') + 10 }
+    }
+    rgb(value)
+}
+
+const WINDOW_EDGE: f32 = 24.0
+/// What rows, filters and buttons have in common.
+const ROW: f32 = 28.0
+
+// Each weight has one job: semibold is the user's words, medium is what is active or can be pressed.
+const PLAIN: u8 = ui.FACE_REGULAR
+const ACTIVE: u8 = ui.FACE_MEDIUM
+const YOURS: u8 = ui.FACE_SEMIBOLD
+
+fn sf(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
+
+fn words(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: sf(size, face), color: .Some(color) })
+}
+
+/// Same text, but at the right end of its box.
+fn words_right(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.aligned(size, face, .Right), color: .Some(color) })
+}
+
+const HOVER_OFF: ui.motion.Spring = ui.motion.Spring { duration: 0.15, bounce: 0.0 }
+
+/// Something to press. Its surface is there on the first frame when it is pointed at and fades when it is left,
+/// because the curve is only there while the pointer is not. What is on has the surface of `draw_on` instead.
+fn pressable(over: bool, on: bool, l: Look, style: ui.Style) -> ui.Style {
+    ui.Style {
+        bg: .Some(if over && !on { l.hover } else { l.hover.with_alpha(0.0) })
+        color: .Some(if on || over { l.text } else { l.second })
+        radius: 8.0
+        pressed_opacity: .Some(0.8)
+        transition: if over { .Snap } else { .Curve(HOVER_OFF) }
+        ..style
+    }
+}
+
+/// The surface behind a button that is on. It is its own box, so that it comes and goes without a fade.
+fn draw_on(mut v: ui.View<Msg>, on: bool, radius: f32, l: Look) {
+    let ground = v.style(ui.Style { bg: .Some(l.selected), radius })
+    if on { v.rect("on", ui.Box { h: .Fill, style: ground }) }
+}
+
+/// Words that do something, with the hover surface behind them.
+fn quiet_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, l: Look, move msg: Msg) {
+    let font = sf(13.0, if on { ACTIVE } else { PLAIN })
+    v.stack(key, ui.Box { w: .Fixed(v.measure_text(label, font).ceil() + 20.0), h: .Fixed(ROW) }) { mut v =>
+        draw_on(mut v, on, 8.0, l)
+        let over = v.is_hovered(v.scope_id().child("action"))
+        let look = pressable(over, on, l, ui.Style { pad: ui.Insets.xy(10.0, 5.0), font })
+        // Only what is active is bright: words that turn bright under the pointer would look chosen.
+        let style = v.style(ui.Style { color: .Some(if on { l.text } else { l.second }), ..look })
+        v.button_box("action", label, .Fill, .Fill, style, move msg)
+        v.describe(if on { ui.SELECTED | ui.SELECTABLE } else { 0 }, "")
+    }
+}
+
+/// The one filled button there can be in a place. In the library it is round like the filters, on a page it is not.
+fn filled_button(mut v: ui.View<Msg>, key: str, label: str, radius: f32, l: Look, move msg: Msg) {
+    let over = v.is_hovered(v.scope_id().child(key))
+    let font = sf(13.0, ACTIVE)
+    let style = v.style(ui.Style {
+        bg: .Some(if over { l.line_raised } else { l.selected }), color: .Some(l.text), radius, pad: ui.Insets.xy(12.0, 5.0)
+        font, pressed_opacity: .Some(0.8), transition: if over { .Snap } else { .Curve(HOVER_OFF) }
+    })
+    v.button_box(key, label, .Fixed(v.measure_text(label, font).ceil() + 24.0), .Fixed(ROW), style, move msg)
+}
+
+/// A key as it is printed on the keyboard.
+fn keycap(mut v: ui.View<Msg>, key: str, label: str, l: Look) {
+    let cap = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(l.line_raised) })
+    let letter = v.style(ui.Style { font: ui.Font.aligned(12.0, ACTIVE, .Center), color: .Some(l.second) })
+    let w = std.num.max(v.measure_text(label, sf(12.0, ACTIVE)).ceil() + 10.0, 20.0)
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(20.0), align: .Center, style: cap }) { mut v =>
+        v.text_box("letter", label, .Fill, .Fixed(16.0), letter)
+    }
+}
+
+/// A box in the colour of the line, with what it frames one point inside it. A border drawn over a picture would
+/// leave a pale fringe at the corners.
+@inline
+fn framed(mut v: ui.View<Msg>, key: str, size: ui.Size, radius: f32, edge: ui.Color, fill: ui.Color, body: |mut ui.View<Msg>, ui.Size| -> ()) {
+    let outer = v.style(ui.Style { radius, bg: .Some(edge), pad: ui.Insets.all(1.0) })
+    let inner = v.style(ui.Style { radius: radius - 1.0, bg: .Some(fill), clip_children: true })
+    let fit = ui.Size { w: size.w - 2.0, h: size.h - 2.0 }
+    v.col(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: outer }) { mut v =>
+        v.stack("inside", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), style: inner }) { mut v => body(mut v, fit) }
+    }
+}
+
+/// A picture that fills `size`. What does not fit is cut off at both sides, or at the bottom.
+fn cover(mut v: ui.View<Msg>, key: str, size: ui.Size, image: ui.ImageId, shape: f32) {
+    let whole = if shape > size.w / size.h { ui.Size { w: size.h * shape, h: size.h } } else { ui.Size { w: size.w, h: size.w / shape } }
+    v.col(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: .Center }) { mut v => v.image("image", whole, image) }
+}
+
+/// From the page colour to nothing, over what scrolls beneath it. `solid_first` is the page colour at the top or at
+/// the left. The screen mixes colours by their light, not by how they look, and an even gradient would jump at the
+/// end that is over a picture. So it is bent, in a few pieces.
+fn fade(mut v: ui.View<Msg>, key: str, long: f32, vertical: bool, solid_first: bool, l: Look) {
+    let whole = ui.Box { w: if vertical { .Fill } else { .Fixed(long) }, h: if vertical { .Fixed(long) } else { .Fill } }
+    if vertical { v.col(key, whole) { mut v => fade_pieces(mut v, long, true, solid_first, l) } }
+        else { v.row(key, whole) { mut v => fade_pieces(mut v, long, false, solid_first, l) } }
+}
+
+priv const PIECES: u64 = 6
+
+priv fn fade_pieces(mut v: ui.View<Msg>, long: f32, vertical: bool, solid_first: bool, l: Look) {
+    for at in 0..PIECES {
+        let (a, b) = ((long * at.to_f32() / PIECES.to_f32()).round(), (long * (at + 1).to_f32() / PIECES.to_f32()).round())
+        let gradient = ui.Gradient { from: faded(a / long, solid_first, l), to: faded(b / long, solid_first, l), vertical }
+        let style = v.style(ui.Style { gradient: .Some(gradient) })
+        v.rect("piece$at", ui.Box { w: if vertical { .Fill } else { .Fixed(b - a) }, h: if vertical { .Fixed(b - a) } else { .Fill }, style })
+    }
+}
+
+priv fn faded(at: f32, solid_first: bool, l: Look) -> ui.Color {
+    let there = if solid_first { 1.0 - at } else { at }
+    l.page.with_alpha(if l.dark { 1.0 - (1.0 - there) * (1.0 - there) } else { there * there })
+}

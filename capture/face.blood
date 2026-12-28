@@ -1,0 +1,103 @@
+namespace capture
+
+/// The picture of who made it is stored at most this large. It is shown at a quarter of that.
+const FACE: u32 = 128
+/// An icon that is smaller than this turns into a blur.
+const LEAST_FACE: u32 = 48
+const FACE_BYTES: i64 = 2_000_000
+const FACE_MS: u64 = 4_000
+const HOME_BYTES: i64 = 6_000_000
+/// What a site calls its icon is not always there. This many are tried.
+const FACES_TRIED: u64 = 4
+
+/// The addresses of a site's icons, the best first. The one for the Home Screen fills its square, so it comes before
+/// the ones for a tab.
+const ICONS: str = r##"((page, base) => {
+  const found = [];
+  for (const el of page.querySelectorAll("link[rel][href]")) {
+    let link;
+    try { link = new URL(el.getAttribute("href"), base); } catch { continue; }
+    const rel = el.getAttribute("rel").toLowerCase().split(/\s+/);
+    const size = Math.max(0, ...(el.getAttribute("sizes") || "").split(/\s+/).map((s) => parseInt(s) || 0));
+    const drawn = /svg/.test(el.getAttribute("type") || "") || /\.svg$/i.test(link.pathname) || /^data:image\/svg/.test(link.href);
+    let worth = 0;
+    if (rel.some((r) => r.startsWith("apple-touch-icon"))) worth = 3000 + (size || 180);
+    else if (rel.includes("icon")) worth = drawn ? 2000 : size >= 48 ? 1000 + size : size ? 0 : 500;
+    if (/dark/.test(el.getAttribute("media") || "")) worth -= 250;
+    if (worth > 0 && (/^https?:$/.test(link.protocol) || (drawn && link.href.length < 60000))) found.push([worth, link.href]);
+  }
+  return JSON.stringify([...new Set(found.sort((a, b) => b[0] - a[0]).map((f) => f[1]))]);
+})"##
+
+/// Finds the icon of the site `link` is on, stores it, and gives back the name of the file, or nothing. A page that is
+/// still loaded, which `loaded` says, is asked itself. For anything else the site's first page is read but not opened.
+priv fn find_face(view: View, link: str, loaded: bool, out: str) -> str needs { Page } {
+    let url = std.url.parse(link) catch { std.Malformed { .. } => return "" }
+    // Never at the price of the capture itself.
+    if left_ms() < 12_000 { return "" }
+    let home = "${url.scheme}://${url.host}${if url.port is .Some(port) { ":$port" } else { "" }}/"
+    let source = if loaded { "$ICONS(document, document.baseURI)" } else {
+        let path = "$out/home"
+        let page = if fetch(home, path, HOME_BYTES, FACE_MS) { (try std.sys.Fs.read_text(path)).ok() ?? "" } else { "" }
+        // They stand in its head.
+        "$ICONS(new DOMParser().parseFromString(${std.json.encode(page[..page.floor_char_boundary(300_000)].clone())}, 'text/html'), ${std.json.encode(home)})"
+    }
+    let found = (try view.script(source)).ok() ?? "[]"
+    let links = (try std.json.decode<Vec<str>>(found)).ok() ?? []
+    links.truncate(FACES_TRIED)
+    // Many sites have one without saying so.
+    links.push("${home}apple-touch-icon.png")
+    links.push("${home}favicon.ico")
+    for icon in links {
+        if left_ms() < 8_000 { break }
+        if load_face(view, icon, link, out) is .Some(picture) {
+            let kept: Option<bool> = try keep_face(picture, out)
+            if kept ?? false { return FACE_FILE }
+        }
+    }
+    ""
+}
+
+const FACE_FILE: str = "face.png"
+
+/// Stores `picture` as the picture of who made it. `false` if it is too small for that, or not nearly square.
+priv fn keep_face(picture: image.Image, out: str) -> bool needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
+    let side = std.num.min(picture.w, picture.h)
+    if side < LEAST_FACE || std.num.max(picture.w, picture.h) * 4 > side * 5 || !shows(picture) { return false }
+    let square = cut(picture, Area { x: (picture.w - side) / 2, y: (picture.h - side) / 2, w: side, h: side })
+    if side > FACE { square = image.resample(square, FACE, FACE, if side > 2 * FACE { .Box } else { .Bicubic })? }
+    std.sys.Fs.write("$out/$FACE_FILE", image.png_encode(square)?)?
+    true
+}
+
+/// Is there anything in it that can be seen?
+priv fn shows(picture: image.Image) -> bool {
+    for at in 0..picture.pixels.len() / 4 { if picture.pixels[at * 4 + 3] > 127 { return true } }
+    false
+}
+
+priv fn load_face(view: View, icon: str, from: str, out: str) -> Option<image.Image> needs { Page } {
+    if icon.starts_with("data:image/svg") { return draw_icon(view, icon) }
+    let raw = "$out/icon"
+    if !may_fetch(icon, from) || !fetch(icon, raw, FACE_BYTES, FACE_MS) { return .None }
+    if (try read_picture(raw, out)).ok() is .Some(picture) { return .Some(picture.clone()) }
+    // Every site answers something. Only a drawing is worth showing to the web view.
+    let text = (try std.sys.Fs.read_text(raw)).ok() ?? ""
+    if text[..text.floor_char_boundary(600)].contains("<svg") { draw_icon(view, "data:image/svg+xml;base64,${std.enc.base64_str(text, .Standard)}") } else { .None }
+}
+
+/// Lets the web view draw an SVG, and keeps what is see-through in it. As the picture of a page it can neither run
+/// scripts nor load anything.
+priv fn draw_icon(view: View, data: str) -> Option<image.Image> needs { Page } {
+    view.show("<!doctype html><img id=\"icon\" width=\"$FACE\" height=\"$FACE\" src=\"${escape(data)}\">", WIDTH, HEIGHT)
+    let ready = (try view.wait_until(3_000, "String(document.images[0]?.complete ?? false)")).ok() ?? false
+    if !ready { return .None }
+    let drawn = (try view.script(r##"(() => {
+      const icon = document.images[0], paper = document.createElement("canvas"), side = 128;
+      if (!icon.width) return "";
+      paper.width = paper.height = side;
+      paper.getContext("2d").drawImage(icon, 0, 0, side, side);
+      return paper.toDataURL("image/png").split(",")[1] || "";
+    })()"##)).ok() ?? ""
+    try { .Some(image.decode(std.enc.base64_decode_vec(drawn, .Standard)?, image.Caps {})?) } catch { _ => .None }
+}

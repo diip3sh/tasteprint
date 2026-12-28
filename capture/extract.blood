@@ -1,0 +1,115 @@
+namespace capture
+
+/// Runs in an isolated world after the page has been scrolled through. Returns `library.Evidence` as JSON.
+priv const EXTRACT: str = r##"(() => {
+  const TEXT = 20000, ELEMENTS = 6000;
+  const top = (map, n) => [...map].sort((a, b) => b[1] - a[1]).slice(0, n);
+  const add = (map, key, by = 1) => map.set(key, (map.get(key) || 0) + by);
+  const meta = (...names) => {
+    for (const name of names) {
+      const tag = document.querySelector(`meta[property="${name}"], meta[name="${name}"]`);
+      if (tag && tag.content) return tag.content.trim();
+    }
+    return "";
+  };
+  // Splits "a, cubic-bezier(1, 2, 3, 4)" on its top-level commas.
+  const list = (value) => value.split(/,\s*(?![^(]*\))/);
+
+  const rounded = (value) => value.replace(/\d+\.\d+/g, (n) => String(Math.round(n * 10) / 10));
+  const fonts = new Map(), weights = new Map(), sizes = new Map(), radii = new Map(), shadows = new Map();
+  const motion = new Map();
+  const move = (what, duration, easing) => {
+    if (parseFloat(duration) > 0) add(motion, JSON.stringify([what, duration, easing]));
+  };
+  const loaded = new Set([...document.fonts].filter((f) => f.status === "loaded")
+    .map((f) => f.family.replace(/["']/g, "").toLowerCase()));
+  // The first family in the stack that is a loaded web font, or the first one if none is.
+  const family = (stack) => {
+    const names = list(stack).map((name) => name.replace(/["']/g, "").trim());
+    return names.find((name) => loaded.has(name.toLowerCase())) || names[0];
+  };
+
+  // Tools that sit on top of the page bring styles that say nothing about it.
+  const GUEST = /onetrust|\bot-|cookie|consent|\bcky|didomi|usercentrics|iubenda|osano|truste|klaro|intercom|\bdrift|crisp-|zendesk|hubspot|\bhs-|recaptcha|sp_message/i;
+  const playing = new Set();
+  let chars = 0;
+  for (const el of [...document.querySelectorAll("body, body *")].slice(0, ELEMENTS)) {
+    const box = el.getBoundingClientRect();
+    if (!box.width || !box.height) continue;
+    const css = getComputedStyle(el);
+    if (css.visibility === "hidden") continue;
+    let own = 0;
+    for (const node of el.childNodes) if (node.nodeType === 3) own += node.data.trim().length;
+    if (own) {
+      const name = family(css.fontFamily);
+      chars += own;
+      add(fonts, name, own);
+      if (!weights.has(name)) weights.set(name, new Map());
+      add(weights.get(name), css.fontWeight, own);
+      add(sizes, rounded(`${css.fontSize} / ${css.lineHeight}`), own);
+    }
+    if (css.borderRadius !== "0px") add(radii, rounded(css.borderRadius));
+    if (css.boxShadow !== "none") add(shadows, css.boxShadow);
+    const durations = list(css.transitionDuration), easings = list(css.transitionTimingFunction);
+    list(css.transitionProperty).forEach((what, i) =>
+      move(what, durations[i % durations.length], easings[i % easings.length]));
+    if (css.animationName !== "none") {
+      const lengths = list(css.animationDuration), curves = list(css.animationTimingFunction);
+      list(css.animationName).forEach((name, i) => {
+        playing.add(name);
+        move(`animation ${name}`, lengths[i % lengths.length], curves[i % curves.length]);
+      });
+    }
+  }
+
+  const keyframes = new Set(), spare = new Set(), variables = new Map();
+  const root = getComputedStyle(document.documentElement);
+  const visit = (rules) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSKeyframesRule && !GUEST.test(rule.name)) {
+        (playing.has(rule.name) ? keyframes : spare).add(rule.cssText.replace(/\s+/g, " ").slice(0, 800));
+      }
+      if (rule.style && /:root|^html$/.test(rule.selectorText || "")) {
+        for (const name of rule.style) {
+          if (name.startsWith("--") && !GUEST.test(name)) variables.set(name, root.getPropertyValue(name).trim());
+        }
+      }
+      if (rule.cssRules) visit(rule.cssRules);
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    if (GUEST.test(`${sheet.href} ${sheet.ownerNode?.id}`)) continue;
+    // Browsers hide the rules of stylesheets from other origins.
+    try { visit(sheet.cssRules); } catch {}
+  }
+  // These are visible whatever stylesheet or script they came from.
+  for (const animation of document.getAnimations()) {
+    const effect = animation.effect;
+    if (!effect || !effect.getKeyframes || animation instanceof CSSTransition) continue;
+    const { duration, easing } = effect.getTiming();
+    const frames = effect.getKeyframes().map(({ computedOffset, composite, offset, ...frame }) => frame);
+    keyframes.add(`${animation.animationName || "script"} ${duration}ms ${easing} ${JSON.stringify(frames)}`.slice(0, 800));
+  }
+  // Tailwind and similar tools set hundreds of internal ones.
+  const named = [...variables].filter(([name, value]) => value && value.length < 120 && !name.startsWith("--tw-"));
+
+  return JSON.stringify({
+    title: (meta("og:title") || document.title).trim().slice(0, 300),
+    summary: meta("description", "og:description").slice(0, 600),
+    fonts: top(fonts, 6).map(([name, n]) => ({
+      family: name, percent: (100 * n) / chars, weights: top(weights.get(name), 4).map(([weight]) => weight),
+    })),
+    font_sizes: top(sizes, 10).map(([size]) => size),
+    radii: top(radii, 8).map(([radius]) => radius),
+    shadows: top(shadows, 6).map(([shadow]) => shadow),
+    motion: top(motion, 16).map(([key, uses]) => {
+      const [what, duration, easing] = JSON.parse(key);
+      return { what, duration, easing, uses };
+    }),
+    // Those at work on the page say more than those that are only defined.
+    keyframes: [...keyframes, ...spare].slice(0, 24),
+    variables: named.slice(0, 120).map(([name, value]) => `${name}: ${value}`),
+    text: ((document.querySelector("main") || document.body).innerText || document.body.innerText || "")
+      .replace(/\n{3,}/g, "\n\n").trim().slice(0, TEXT),
+  });
+})()"##

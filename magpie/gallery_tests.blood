@@ -1,0 +1,672 @@
+namespace magpie
+
+// Pictures of every screen, to look at. `MAGPIE_GALLERY` says where they go, and without it nothing is drawn.
+// `--release` makes this quick. Some show the library in `MAGPIE_HOME`, but never the one of the installed app. The
+// others show one that is made up from the pictures in `design/`, which are not in the repository.
+
+priv fn gallery() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("MAGPIE_GALLERY") ?? "" }
+
+test "render my saves, dark" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() || std.sys.Env.var_non_empty("MAGPIE_HOME") is .None { return }
+        let shelf = library.Library { root: library_folder() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            render_all(shelf, "$out/dark", true)
+        }
+    }
+}
+
+test "render my saves, light" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() || std.sys.Env.var_non_empty("MAGPIE_HOME") is .None { return }
+        let shelf = library.Library { root: library_folder() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            render_all(shelf, "$out/light", false)
+        }
+    }
+}
+
+test "render many saves" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() { return }
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_many(shelf)?
+            for dark in [true, false] { render_many(shelf, "$out/${if dark { "dark" } else { "light" }}", dark) }
+        }
+    }
+}
+
+test "render words on pictures" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() { return }
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_many(shelf)?
+            for dark in [true, false] { render_words(shelf, "$out/${if dark { "dark" } else { "light" }}", dark) }
+        }
+    }
+}
+
+test "render searches and kinds" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() { return }
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_many(shelf)?
+            for dark in [true, false] { render_search(shelf, "$out/${if dark { "dark" } else { "light" }}", dark) }
+        }
+    }
+}
+
+test "render three saves" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() { return }
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_three(shelf)?
+            for dark in [true, false] { render_three(shelf, "$out/${if dark { "dark" } else { "light" }}", dark) }
+        }
+    }
+}
+
+test "render unfinished saves" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() { return }
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_unfinished(shelf)?
+            for dark in [true, false] { render_unfinished(shelf, "$out/${if dark { "dark" } else { "light" }}", dark) }
+        }
+    }
+}
+
+test "render pages without everything" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() { return }
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_details(shelf)?
+            for dark in [true, false] { render_details(shelf, "$out/${if dark { "dark" } else { "light" }}", dark) }
+        }
+    }
+}
+
+test "render the bar" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() { return }
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_details(shelf)?
+            for dark in [true, false] { render_bars(shelf, "$out/${if dark { "dark" } else { "light" }}", dark) }
+        }
+    }
+}
+
+test "render an empty library" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() { return }
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            for dark in [true, false] { render_empty(shelf, "$out/${if dark { "dark" } else { "light" }}", dark) }
+        }
+    }
+}
+
+test "render narrow windows and long strips" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() { return }
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            save_many(shelf)?
+            save_long(shelf)?
+            for dark in [true, false] { render_narrow(shelf, "$out/${if dark { "dark" } else { "light" }}", dark) }
+        }
+    }
+}
+
+test "render movement" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let out = gallery()
+        if out.is_empty() || std.sys.Env.var_non_empty("MAGPIE_HOME") is .None { return }
+        let shelf = library.Library { root: library_folder() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            render_movement(shelf, "$out/dark", true)
+        }
+    }
+}
+
+/// A save as the capture and the reading leave it, from pictures in `design/`.
+priv struct Made {
+    link: str
+    note: str = ""
+    title: str = ""
+    form: str = "page"
+    files: Vec<(str, u32, u32)> = []
+    /// One of `design/mock/img/faces`.
+    face: str = ""
+    /// The first file is the still of a film as long as this.
+    seconds: f64 = 0.0
+    reading: library.Answer = .Read(library.Reading {})
+}
+
+priv fn read_as(heading: str, kind: str, tags: str, keep: str = "") -> library.Answer {
+    .Read(library.Reading { heading: heading.clone(), kind: kind.clone(), tags: tags_in(tags), keep: keep.clone() })
+}
+
+/// `MAGPIE_FILM` can name a real one, to see it play.
+priv fn film_file() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("MAGPIE_FILM") ?? "mac/samples/film.mp4" }
+
+priv fn make(l: library.Library, m: Made) needs { sql.Db, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { sql.Error, std.sys.IoError, library.Error } {
+    let _ = l.add_link(m.link, m.note)?
+    let film = film_file()
+    let _ = l.run_next({ job => try {
+        let media: Vec<library.Media> = []
+        for at in 0..m.files.len() {
+            let (from, width, height) = m.files[at]
+            let name = "media-$at.jpg"
+            std.sys.Fs.write("${job.out}/$name", std.sys.Fs.read("design/$from")?)?
+            if at == 0 && m.seconds > 0.0 {
+                std.sys.Fs.write("${job.out}/media-0.mp4", std.sys.Fs.read(film)?)?
+                media.push(library.Media { file: "media-0.mp4", kind: "video", still: name, width, height, seconds: m.seconds })
+            } else { media.push(library.Media { file: name.clone(), kind: "image", still: name, width, height }) }
+        }
+        if !m.face.is_empty() { std.sys.Fs.write("${job.out}/face.png", std.sys.Fs.read("design/mock/img/faces/${m.face}.png")?)? }
+        .Ok(library.Evidence { title: m.title.clone(), form: m.form.clone(), face: if m.face.is_empty() { "" } else { "face.png" }, media })
+    } catch { std.sys.IoError { path, .. } => .Err(path) } })?
+    let _ = l.read_next({ _page => m.reading.clone() })?
+}
+
+/// The thirteen saves of the approved pictures.
+priv fn save_many(l: library.Library) needs { sql.Db, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { sql.Error, std.sys.IoError, library.Error } {
+    let sheet: Vec<(str, u32, u32)> = [("mock/img/figma-0.jpg", 2048, 1536), ("mock/img/figma-1.jpg", 2048, 1152), ("mock/img/figma-2.jpg", 1549, 940), ("mock/img/figma-3.jpg", 1140, 590), ("mock/img/figma-4.jpg", 2048, 568)]
+    let birds: Vec<(str, u32, u32)> = [("refs/dither-birds.jpg", 1080, 1350), ("refs/dither-pigeons.jpg", 1080, 1350), ("refs/dither-angel.jpg", 1966, 2754), ("refs/good-dog.jpg", 800, 800)]
+    make(l, Made { link: "https://savee.it/i/1", note: "picture first, facts beside", face: "savee", files: [("refs/savee-item.jpg", 1024, 640)], reading: read_as("Saved image with its details", "app", "minimal, dark") })?
+    make(l, Made { link: "https://cosmos.so", note: "one thing to do", face: "cosmos", files: [("mock/img/cosmos.jpg", 1440, 900)], reading: read_as("Sign-up page with one button", "website", "light") })?
+    make(l, Made { link: "https://minimal.gallery", note: "", face: "minimal", files: [("refs/minimal-gallery.jpg", 1440, 900)], reading: read_as("Gallery of minimal websites", "gallery", "card-grid, minimal, dark") })?
+    make(l, Made { link: "https://example.com/birds", note: "comes apart into dots", form: "image", files: birds, reading: read_as("Birds breaking into dots", "graphic", "light") })?
+    make(l, Made { link: "https://mymind.com", note: "the search is the heading", face: "mymind", form: "video", seconds: 14.0, files: [("refs/mymind-library.jpg", 1024, 640)], reading: read_as("Personal library with one search", "app", "minimal, dark") })?
+    make(l, Made { link: "https://andreas.vision", note: "hero section", face: "andreas", files: [("mock/img/site-0.jpg", 1440, 900)], reading: read_as("Growth-focused design engineer", "website", "light") })?
+    make(l, Made { link: "https://example.com/angel", note: "dots only where it is dark", form: "image", files: [("refs/dither-angel.jpg", 1966, 2754)], reading: read_as("Angel drawn in dither", "graphic", "light") })?
+    make(l, Made { link: "https://example.com/dog", note: "", form: "image", files: [("refs/good-dog.jpg", 800, 800)], reading: read_as("Dotted type exploration", "type", "pixel-art, bold, texture") })?
+    make(l, Made { link: "https://benmingo.com", note: "names above, all one size", files: [("refs/benmingo.jpg", 1440, 900)], reading: read_as("Index of project files", "website", "light") })?
+    make(l, Made { link: "https://figma.com/a", note: "dither plugin", face: "figma", form: "canvas", files: sheet, reading: read_as("Dither shader design file", "graphic", "minimal, dark") })?
+    make(l, Made { link: "https://savee.it", note: "nothing but the pictures", face: "savee", files: [("refs/savee-feed.jpg", 1024, 640)], reading: read_as("Image feed without captions", "gallery", "light") })?
+    make(l, Made { link: "https://example.com/pigeons", note: "two colours is enough", form: "image", files: [("refs/dither-pigeons.jpg", 1080, 1350)], reading: read_as("Pigeons in two-colour dither", "graphic", "light") })?
+    make(l, Made { link: "https://x.com/uxgodwin/1", note: "icon", face: "x", form: "post", seconds: 15.0, files: [("mock/img/x-0.jpg", 1920, 1080)], reading: read_as("Library of 14,263 icons with open source sets", "tool", "minimal, dark") })?
+}
+
+/// Three, as in a library that has just begun.
+priv fn save_three(l: library.Library) needs { sql.Db, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { sql.Error, std.sys.IoError, library.Error } {
+    let sheet: Vec<(str, u32, u32)> = [("mock/img/figma-0.jpg", 2048, 1536), ("mock/img/figma-1.jpg", 2048, 1152), ("mock/img/figma-2.jpg", 1549, 940), ("mock/img/figma-3.jpg", 1140, 590), ("mock/img/figma-4.jpg", 2048, 568)]
+    make(l, Made { link: "https://andreas.vision", note: "hero section", face: "andreas", files: [("mock/img/site-0.jpg", 1440, 900)], reading: read_as("Growth-focused design engineer", "website", "light") })?
+    make(l, Made { link: "https://figma.com/a", note: "dither plugin", face: "figma", form: "canvas", files: sheet, reading: read_as("Dither shader design file", "graphic", "minimal, dark") })?
+    make(l, Made { link: "https://x.com/uxgodwin/1", note: "icon", face: "x", form: "post", seconds: 15.0, files: [("mock/img/x-0.jpg", 1920, 1080)], reading: read_as("Library of 14,263 icons with open source sets", "tool", "minimal, dark") })?
+}
+
+priv fn save_unfinished(l: library.Library) needs { sql.Db, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { sql.Error, std.sys.IoError, library.Error } {
+    make(l, Made { link: "https://x.com/uxgodwin/1", note: "icon", files: [("mock/img/x-0.jpg", 1920, 1080)], reading: read_as("Library of 14,263 icons with open source sets", "tool", "dark") })?
+    make(l, Made { link: "https://andreas.vision", note: "hero section", files: [("mock/img/site-0.jpg", 1440, 900)], reading: read_as("Growth-focused design engineer", "website", "light") })?
+    make(l, Made { link: "https://minimal.gallery", files: [("refs/minimal-gallery.jpg", 1440, 900)], reading: read_as("Gallery of minimal websites", "graphic", "card-grid, minimal, dark") })?
+    let _ = l.add_link("https://example.com/pricing", "type on the pricing page")?
+    let _ = l.run_next({ _job => .Err("It took too long to answer") })?
+    let busy = l.add_link("https://example.com/footer", "how the footer folds up")?.id()
+    let _ = sql"UPDATE items SET state = 'capturing' WHERE id = $busy".exec()?
+    let _ = l.add_link("https://example.com/pricing?plan=1", "")?
+}
+
+priv fn capture_one(l: library.Library) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError, library.Error } {
+    let _ = l.run_next({ job => try {
+        std.sys.Fs.write("${job.out}/media-0.jpg", std.sys.Fs.read("design/mock/img/cosmos.jpg")?)?
+        .Ok(library.Evidence { title: "Pricing", media: [library.Media { file: "media-0.jpg", kind: "image", still: "media-0.jpg", width: 1440, height: 900 }] })
+    } catch { std.sys.IoError { path, .. } => .Err(path) } })?
+}
+
+priv fn save_details(l: library.Library) needs { sql.Db, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { sql.Error, std.sys.IoError, library.Error } {
+    let shot: Vec<(str, u32, u32)> = [("mock/img/cosmos.jpg", 1440, 900)]
+    make(l, Made {
+        link: "https://minimal.gallery", files: [("refs/minimal-gallery.jpg", 1440, 900)]
+        reading: read_as("Gallery of minimal websites", "gallery", "card-grid, minimal, dark", "One thin row of names above the pictures, and nothing on them.")
+    })?
+    make(l, Made { link: "https://example.com/pricing", note: "type on the pricing page", title: "Example: pricing for teams of every size", files: shot.clone(), reading: .Failed("no answer") })?
+    make(l, Made { link: "https://example.com/inbox", note: "empty state", files: shot.clone(), reading: .Read(library.Reading { fault: "The picture shows a login form, not the page behind it." }) })?
+    make(l, Made { link: "https://andreas.vision", note: "hero section", files: [("mock/img/site-0.jpg", 1440, 900)], reading: read_as("Growth-focused design engineer", "website", "centred, large-type, light, colourful") })?
+    make(l, Made {
+        link: "https://example.com/footer", note: "how the footer folds up into the page when you reach the end, and how slowly"
+        title: "Example: pricing for teams of every size", files: shot, reading: .Away("")
+    })?
+}
+
+/// More pictures than fit under each other, wide ones and tall ones.
+priv fn save_long(l: library.Library) needs { sql.Db, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { sql.Error, std.sys.IoError, library.Error } {
+    let shots: Vec<(str, u32, u32)> = [("mock/img/x-0.jpg", 1920, 1080), ("refs/dither-angel.jpg", 1966, 2754), ("refs/good-dog.jpg", 800, 800)]
+    let files: Vec<(str, u32, u32)> = []
+    for _ in 0..7 { for shot in shots { files.push(shot.clone()) } }
+    make(l, Made { link: "https://example.com/long", note: "many of them", files, reading: read_as("Twenty-one pictures", "graphic", "light") })?
+}
+
+priv fn resize(w: f32, h: f32, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
+    let _ = r.with_window(.Library) { mut sh => let _ = sh.post_event(ui.engine.EV_RESIZE, 0, (w * 16.0).to_i32(), (h * 16.0).to_i32()) }
+}
+
+priv fn render_narrow(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let s = begin(shelf, dark, mut r)
+    let long = s.items[0].id
+    tell(mut r, mut s, .Open { id: long, grow: false })
+    settle(mut r, mut s)
+    tell(mut r, mut s, .NextFile { by: 13 })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-long.png")
+    resize(720.0, 480.0, mut r)
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-narrow-long.png")
+    for item in s.items.clone() {
+        if item.note != "dots only where it is dark" && item.note != "icon" { continue }
+        tell(mut r, mut s, .Open { id: item.id, grow: false })
+        settle(mut r, mut s)
+        shoot(mut r, .Library, "$name-narrow-${if item.note == "icon" { "wide" } else { "tall" }}.png")
+    }
+    tell(mut r, mut s, .Back { grow: false })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-narrow.png")
+    tell(mut r, mut s, .Show { kind: "gallery" })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-narrow-gallery.png")
+    tell(mut r, mut s, .ShowAll)
+    settle(mut r, mut s)
+    let _ = r.with_window(.Library) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, 500 * 16, 330 * 16) }
+    turn(mut r, mut s)
+    s.right_clicked = true
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-narrow-menu.png")
+    tell(mut r, mut s, .Escape)
+    for _ in 0..3 { tell(mut r, mut s, .Go { across: 0, down: 1 }) }
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-narrow-scrolled.png")
+}
+
+/// The app with this library, once everything that is in sight is there.
+priv fn begin(shelf: library.Library, dark: bool, mut r: ui.app.Runner<Win, Msg>) -> App
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let s = App { shelf: shelf.clone(), dark }
+    refresh(mut s)
+    settle(mut r, mut s)
+    s
+}
+
+priv fn render_many(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let s = begin(shelf, dark, mut r)
+    shoot(mut r, .Library, "$name-many.png")
+    // The newest, and the one under it.
+    for (across, down) in [(0i64, 1i64), (0, 1)] { tell(mut r, mut s, .Go { across, down }) }
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-keys.png")
+    tell(mut r, mut s, .Escape)
+    tell(mut r, mut s, .Show { kind: "graphic" })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-graphics.png")
+    tell(mut r, mut s, .ShowAll)
+    for by in [1i64, -2] {
+        tell(mut r, mut s, .Bigger { by })
+        settle(mut r, mut s)
+        shoot(mut r, .Library, "$name-columns-${if by > 0 { "less" } else { "more" }}.png")
+    }
+}
+
+priv fn render_words(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let s = begin(shelf, dark, mut r)
+    // The pointer on a film, at the moment when it has words of its own at the bottom.
+    let film = s.places[0].rect
+    point(mut r, film.x + film.w * 0.6, film.y + film.h * 0.3)
+    turn_for(400, mut r, mut s)
+    s.film.go(7.6)
+    turn_for(700, mut r, mut s)
+    shoot(mut r, .Library, "$name-hover.png")
+    // On the arrow, and on other pictures: white, busy, and without a note.
+    point(mut r, film.x + film.w - 26.0, film.y + film.h - 26.0)
+    turn_for(400, mut r, mut s)
+    shoot(mut r, .Library, "$name-hover-arrow.png")
+    for at in 1..s.places.len() {
+        let p = s.places[at].rect
+        if p.y + p.h > s.size.h { continue }
+        point(mut r, p.x + 90.0, p.y + 60.0)
+        turn_for(250, mut r, mut s)
+        shoot(mut r, .Library, "$name-hover-$at.png")
+    }
+}
+
+priv fn render_search(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let s = begin(shelf, dark, mut r)
+    for (key, text) in [("search", "dither"), ("none", "brutalist")] {
+        tell(mut r, mut s, .Search { text: text.clone() })
+        settle(mut r, mut s)
+        shoot(mut r, .Library, "$name-$key.png")
+    }
+    tell(mut r, mut s, .ShowAll)
+    // What is set here without a message is only drawn with the next one.
+    s.away = "Apple Intelligence is off."
+    tell(mut r, mut s, .CloseMenu)
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-away.png")
+    // More kinds than there is room for, and one the app does not know.
+    s.away = ""
+    let all = [library.Count { value: kind.clone(), items: 3 } for kind in library.kinds()]
+    all.push(library.Count { value: "poster", items: 1 })
+    s.kinds = all.clone()
+    tell(mut r, mut s, .CloseMenu)
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-kinds.png")
+    tell(mut r, mut s, .OpenMenu { menu: .Filters, at: .Some(0), fade: false })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-more.png")
+    // A kind from the menu is chosen: More shows it. Two of them have no save here.
+    for kind in ["tool", "brand", "article", "poster"] {
+        tell(mut r, mut s, .Show { kind: kind.clone() })
+        s.kinds = all.clone()
+        tell(mut r, mut s, .CloseMenu)
+        settle(mut r, mut s)
+        shoot(mut r, .Library, "$name-more-$kind.png")
+    }
+}
+
+priv fn render_three(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let s = begin(shelf, dark, mut r)
+    shoot(mut r, .Library, "$name-three.png")
+    for wide in [720.0f32, 1600.0] {
+        resize(wide, if wide < 1000.0 { 480.0 } else { 1000.0 }, mut r)
+        settle(mut r, mut s)
+        shoot(mut r, .Library, "$name-three-${wide.to_u64()}.png")
+    }
+}
+
+priv fn render_unfinished(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let s = App { shelf: shelf.clone(), dark, ticks: 100 }
+    refresh(mut s)
+    for busy in mut s.busy { busy.since = 66 }
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-states.png")
+    let ids = [item.id for item in s.items]
+    for at in 0..3 {
+        tell(mut r, mut s, .Open { id: ids[at], grow: false })
+        settle(mut r, mut s)
+        shoot(mut r, .Library, "$name-state-${at + 1}.png")
+    }
+    // The first one gets its picture, once: the light round comes last. The dots fade off it.
+    if dark { return }
+    tell(mut r, mut s, .Back { grow: false })
+    settle(mut r, mut s)
+    let _: Option<()> = try capture_one(shelf)
+    refresh(mut s)
+    for at in [0u64, 100, 200, 400] {
+        turn_for(if at == 0 { 30 } else { 100 }, mut r, mut s)
+        shoot(mut r, .Library, "$name-arrives-$at.png")
+    }
+}
+
+priv fn render_details(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let s = begin(shelf, dark, mut r)
+    let ids = [item.id for item in s.items]
+    for at in 0..ids.len() {
+        tell(mut r, mut s, .Open { id: ids[at], grow: false })
+        settle(mut r, mut s)
+        shoot(mut r, .Library, "$name-detail-${at + 1}.png")
+    }
+    tell(mut r, mut s, .Open { id: ids[1], grow: false })
+    for (key, act) in [("note", Act.Note), ("tags", Act.Tags), ("kind", Act.Kind)] {
+        tell(mut r, mut s, .Do { act })
+        settle(mut r, mut s)
+        shoot(mut r, .Library, "$name-edit-$key.png")
+        tell(mut r, mut s, .Escape)
+    }
+    tell(mut r, mut s, .Do { act: .Delete })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-delete.png")
+}
+
+priv fn render_bars(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let s = begin(shelf, dark, mut r)
+    let pigeons = std.sys.Fs.read("design/refs/dither-pigeons.jpg") ?? []
+    let drafts: Vec<(str, Draft)> = [
+        ("link", Draft { link: "https://andreas.vision/" }), ("empty", Draft {})
+        ("before", Draft { link: "https://andreas.vision/", before: "Today" }), ("picture", Draft { picture: pigeons, text: "two colours is enough" })
+        ("wrong", Draft { text: "hello there", problem: "That is not a link" }), ("note", Draft { link: "https://andreas.vision/", text: "hero section" })
+    ]
+    for (key, draft) in drafts {
+        s.draft = draft.clone()
+        s.wants_panel = true
+        settle(mut r, mut s)
+        shoot(mut r, .Panel, "$name-bar-$key.png")
+    }
+}
+
+/// A picture growing into its page, shrinking back, and turning back halfway, at moments in milliseconds.
+priv fn render_movement(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let s = begin(shelf, dark, mut r)
+    let id = s.items[1].id
+    for at in [50u64, 100, 150] {
+        tell(mut r, mut s, .Open { id, grow: false })
+        settle(mut r, mut s)
+        tell(mut r, mut s, .Back { grow: false })
+        settle(mut r, mut s)
+        let _ = r.send(mut s, .Library, .Open { id, grow: true }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+        turn_for(at, mut r, mut s)
+        shoot(mut r, .Library, "$name-opens-$at.png")
+        turn_for(400, mut r, mut s)
+        let _ = r.send(mut s, .Library, .Back { grow: true }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+        turn_for(at, mut r, mut s)
+        shoot(mut r, .Library, "$name-closes-$at.png")
+        turn_for(400, mut r, mut s)
+        shoot(mut r, .Library, "$name-closed.png")
+    }
+    // Back before it is there: it turns round where it is.
+    let _ = r.send(mut s, .Library, .Open { id, grow: true }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+    turn_for(80, mut r, mut s)
+    shoot(mut r, .Library, "$name-turns-0.png")
+    let _ = r.send(mut s, .Library, .Back { grow: true }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+    for at in [1u64, 2, 3] {
+        turn_for(30, mut r, mut s)
+        shoot(mut r, .Library, "$name-turns-$at.png")
+    }
+    turn_for(400, mut r, mut s)
+    let _ = r.send(mut s, .Library, .MenuFor { id, x: 500.0, y: 200.0 }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+    turn_for(40, mut r, mut s)
+    shoot(mut r, .Library, "$name-menu-fades.png")
+}
+
+priv fn turn_for(ms: u64, mut r: ui.app.Runner<Win, Msg>, mut s: App)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let began = std.sys.Clock.now()
+    while std.sys.Clock.now() - began < ms * MS {
+        one_turn(mut r, mut s)
+        mac.breathe(0.004)
+    }
+}
+
+priv fn render_empty(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let _ = begin(shelf, dark, mut r)
+    shoot(mut r, .Library, "$name-empty.png")
+}
+
+priv fn render_all(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let s = App { shelf: shelf.clone(), dark }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-library.png")
+    tell(mut r, mut s, .Go { across: 1, down: 0 })
+    tell(mut r, mut s, .Go { across: 1, down: 0 })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-selected.png")
+    let ids = [item.id for item in s.items]
+    for at in 0..std.num.min(ids.len(), 3) {
+        tell(mut r, mut s, .Open { id: ids[at], grow: false })
+        settle(mut r, mut s)
+        if s.film.is_on() { render_film(mut r, mut s, "$name-item-${at + 1}") }
+        shoot(mut r, .Library, "$name-item-${at + 1}.png")
+        tell(mut r, mut s, .NextFile { by: 9 })
+        settle(mut r, mut s)
+        shoot(mut r, .Library, "$name-item-${at + 1}-last.png")
+    }
+    tell(mut r, mut s, .Open { id: ids[0], grow: false })
+    settle(mut r, mut s)
+    tell(mut r, mut s, .Seek { share: 0.55, held: true })
+    settle(mut r, mut s)
+    tell(mut r, mut s, .OpenMenu { menu: .Save, at: .Some(0), fade: false })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-menu.png")
+}
+
+/// A film as it plays, as it is paused, and at one moment.
+priv fn render_film(mut r: ui.app.Runner<Win, Msg>, mut s: App, name: str)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let from = s.film.at
+    let began = std.sys.Clock.now()
+    let seen: u64 = 0
+    let last = s.film.at
+    while std.sys.Clock.now() - began < 1500 * MS {
+        turn(mut r, mut s)
+        mac.breathe(0.004)
+        if s.film.at != last { seen += 1 }
+        last = s.film.at
+    }
+    assert s.film.shown
+    assert s.film.at > from + 0.5
+    assert seen > 10
+    shoot(mut r, .Library, "$name-plays.png")
+    tell(mut r, mut s, .Play)
+    settle(mut r, mut s)
+    let stood = s.film.at
+    for _ in 0..20 { turn(mut r, mut s); mac.breathe(0.01) }
+    assert (s.film.at - stood).abs() < 0.1
+    shoot(mut r, .Library, "$name-paused.png")
+    tell(mut r, mut s, .Seek { share: 0.55, held: false })
+    settle(mut r, mut s)
+}
+
+/// Turns until every picture is there.
+priv fn settle(mut r: ui.app.Runner<Win, Msg>, mut s: App)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let quiet: u64 = 0
+    for _ in 0..400 {
+        let had = s.pictures.len() + s.dots.len()
+        turn(mut r, mut s)
+        // A film is slower than a picture. Only what is on its way counts: a playing one never rests.
+        let waits = s.film.arriving()
+        if waits { mac.breathe(0.01) }
+        quiet = if s.pictures.len() + s.dots.len() == had && !waits { quiet + 1 } else { 0 }
+        if quiet > 1 { return }
+    }
+}
+
+priv fn shoot(mut r: ui.app.Runner<Win, Msg>, window: Win, path: str) needs { ui.WindowHost } {
+    let _ = r.with_window(window) { mut w => let _ = w.screenshot(path) }
+}

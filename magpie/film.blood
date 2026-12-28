@@ -1,0 +1,275 @@
+namespace magpie
+
+/// The film or the GIF of the open save, or the one that plays on the card under the pointer. What the user asks for
+/// is written here, and `run_film` does it.
+pub struct Film {
+    /// Its file, or nothing.
+    path: str = ""
+    gif: bool = false
+    /// In seconds.
+    long: f64 = 0.0
+    /// It is the file on show. The others wait, paused.
+    on: bool = false
+    paused: bool = false
+    loud: bool = false
+    has_sound: bool = false
+    /// It is known whether it has sound.
+    heard: bool = false
+    /// How many seconds into it.
+    at: f64 = 0.0
+    /// It should go there.
+    goal: Option<f64> = .None
+    /// The user holds the time line.
+    held: bool = false
+    /// A frame of it is there to draw in the place of its still.
+    shown: bool = false
+    /// Another save was opened, so this one is over. The next one may have to wait for its picture to grow.
+    over: bool = false
+    waits: bool = false
+    /// Its page was closed, and until `due` its picture shrinks into the card.
+    shrinks: bool = false
+    /// It played on the card that is now open, up to here, and goes on from there.
+    from: Option<f64> = .None
+    /// The save whose card the pointer rests on, or 0. On a card nothing makes a sound.
+    card: i64 = 0
+
+    player: Player = .None
+    playing: bool = false
+    audible: bool = false
+    /// How wide its frames are, in pixels.
+    wide: f32 = 0.0
+    /// The moment the player is on its way to, and since when.
+    sought: Option<(f64, u64)> = .None
+    /// Until when nothing has to happen: the growing or shrinking picture, the rest before a card plays, or the next
+    /// frame of a GIF.
+    due: u64 = 0
+    /// There is a turn for every frame the screen shows.
+    clocked: bool = false
+}
+
+pub enum Player { None, Film(mac.Film), Gif(mac.Gif) }
+
+/// The one place on the graphics card where the frames arrive.
+const FRAMES: u32 = 1
+const MS: u64 = 1_000_000
+
+/// How long the pointer has to rest on a card before its film plays. On the way to another card nothing starts.
+const REST: u64 = 150 * MS
+/// So long a picture shrinks into its card.
+const SHRINKS: u64 = 300 * MS
+
+/// The file on show, when it is one that moves.
+priv fn moving_thing(s: App) -> Option<Thing> {
+    let .Some(item) = s.open else { return .None }
+    if !settled(item) { return .None }
+    let all = things(s.shelf, item)
+    if s.file < all.len() && !all[s.file].moving.is_empty() { .Some(all[s.file].clone()) } else { .None }
+}
+
+/// The save whose film should play on its card, or 0. It is the one under the pointer and never more than one.
+priv fn card_to_play(s: App) -> i64 {
+    if s.over == 0 || s.by_keys || s.calm || s.covered || !s.library_visible || !(s.menu is .None) { return 0 }
+    let .Some(at) = place_in(s, s.over) else { return 0 }
+    if !settled(s.items[at]) { return 0 }
+    // With several pictures the mark is their number, and the first of them may still be a film.
+    let e = s.items[at].evidence
+    if !e.media.is_empty() && e.media[0].file != e.media[0].still { s.over } else { 0 }
+}
+
+/// Does what was asked of the film, and puts its next frame on the graphics card. True when there is something new
+/// to draw.
+fn run_film(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { std.sys.Clock, ui.WindowHost, ui.MacUnsafeHost, mac.Films } {
+    let now = std.sys.Clock.now()
+    if s.film.over {
+        stop(mut s.film)
+        // The frame of its card stays until there is a larger one.
+        s.film = Film { waits: s.film.waits, from: s.film.from, shown: !(s.film.from is .None) }
+    }
+    let fresh = if s.open is .None { run_card(mut s, now, mut r) } else { run_page(mut s, now, mut r) }
+    if s.film.moving() && !s.film.clocked {
+        s.film.clocked = true
+        let _ = r.send(mut s, .Library, .Clocked) { mut s, move msg, mut cmds => clocked(mut s, mut cmds) }
+        r.wake_now()
+    }
+    fresh
+}
+
+/// The film of the open save.
+priv fn run_page(mut s: App, now: u64, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost, ui.MacUnsafeHost, mac.Films } {
+    let thing = moving_thing(s)
+    s.film.on = thing is .Some(_)
+    if thing is .Some(t) {
+        if t.moving != s.film.path {
+            stop(mut s.film)
+            // From the moment its still was taken, so the still itself starts to move.
+            let at = s.film.from ?? t.at
+            s.film = Film {
+                path: t.moving.clone(), gif: !t.film, long: t.seconds, on: true, paused: s.calm, at, goal: .Some(at)
+                due: if s.film.waits { now + 250 * MS } else { 0 }, shown: !(s.film.from is .None)
+            }
+        }
+        if s.open is .Some(item) { fit_player(mut s.film, stage(s, item).w * 2.0, t) }
+    }
+    if s.film.gif { next_frame(mut s.film, now, mut r) } else { run_player(mut s, now, mut r) }
+}
+
+/// The film of the card under the pointer.
+priv fn run_card(mut s: App, now: u64, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost, ui.MacUnsafeHost, mac.Films } {
+    let id = card_to_play(s)
+    if s.film.card == 0 && !s.film.path.is_empty() {
+        stop(mut s.film)
+        // The last frame of a page stays, to shrink with the picture.
+        if s.film.shrinks && now < s.film.due { return false }
+        s.film = Film {}
+    }
+    if id != s.film.card {
+        let had = s.film.shown && s.film.card != 0
+        stop(mut s.film)
+        s.film = Film { card: id, due: now + REST }
+        return had
+    }
+    if id == 0 || now < s.film.due { return false }
+    let .Some(at) = place_in(s, id) else { return false }
+    let all = things(s.shelf, s.items[at])
+    if all.is_empty() || all[0].moving.is_empty() { return false }
+    let t = all[0]
+    if s.film.path != t.moving { s.film = Film { card: id, path: t.moving.clone(), gif: !t.film, long: t.seconds, on: true, at: t.at, goal: .Some(t.at) } }
+    if place_of(s, id) is .Some(rect) { fit_player(mut s.film, rect.w * 2.0, t) }
+    if s.film.gif { next_frame(mut s.film, now, mut r) } else { run_player(mut s, now, mut r) }
+}
+
+/// A player for frames of this width, but not wider than the film. A new one when it is shown much larger.
+priv fn fit_player(mut f: Film, wanted: f32, t: Thing) needs { mac.Films } {
+    let wide = if t.wide > 0.0 { std.num.min(wanted, t.wide) } else { wanted }
+    if f.wide > 0.0 && wide > f.wide * 1.3 {
+        stop(mut f)
+        f.goal = .Some(f.at)
+    }
+    if f.player is .None && !(f.gif && f.paused) { open_player(mut f, wide, t.shape) }
+}
+
+/// A timer that still has to go off keeps the clock of the display running, and with it comes a turn for every
+/// frame it shows. Without a film there is no such timer, and the app sleeps.
+fn clocked(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    s.film.clocked = s.film.moving()
+    if s.film.clocked { cmds.after(std.time.millis(500), .Clocked) }
+}
+
+/// It is a film, and it is the file on show.
+fn Film.is_on(f: Film) -> bool { f.on && !f.gif && f.card == 0 && !f.path.is_empty() }
+
+/// It moves on the card of this save.
+fn Film.plays_on(f: Film, id: i64) -> bool { f.card == id && f.on && f.shown }
+
+fn Film.go(mut f: Film, at: f64) {
+    // The last moment belongs to the first frame again.
+    f.at = std.num.clamp(at, 0.0, std.num.max(f.long - 0.05, 0.0))
+    f.goal = .Some(f.at)
+}
+
+/// It plays, or it is on its way to a frame, or something has to happen when `due` has come.
+fn Film.moving(f: Film) -> bool { f.playing || f.arriving() || f.shrinks || (f.card != 0 && f.path.is_empty()) }
+
+/// The frame that was asked for is not there yet.
+fn Film.arriving(f: Film) -> bool { f.on && !(f.player is .None) && (!(f.goal is .None) || !(f.sought is .None) || !f.shown) }
+
+priv fn open_player(mut f: Film, wide: f32, shape: f32) needs { mac.Films } {
+    f.wide = wide
+    // Video has an even number of pixels each way.
+    let (w, h) = ((wide / 2.0).round().to_u64() * 2, (wide / shape / 2.0).round().to_u64() * 2)
+    f.player = if f.gif { if mac.Gif.open(f.path) is .Some(gif) { .Gif(move gif) } else { .None } } else { .Film(mac.Film.open(f.path, w, h)) }
+    if f.player is .None { f.paused = true }
+}
+
+priv fn stop(mut f: Film) needs { mac.Films } {
+    match std.mem.replace(mut f.player, .None) {
+        .Film(film) => film.close()
+        .Gif(gif) => gif.close()
+        .None => {}
+    }
+    f.playing = false
+    f.audible = false
+    f.sought = .None
+    f.clocked = false
+}
+
+priv fn next_frame(mut f: Film, now: u64, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost, ui.MacUnsafeHost, mac.Films } {
+    f.playing = f.on && !f.paused
+    f.goal = .None
+    if !f.playing || now < f.due { return false }
+    let next: Option<(u64, u64)> = .None
+    if std.mem.replace(mut f.player, .None) is .Gif(gif) {
+        let moving = move gif
+        next = moving.next()
+        f.player = .Gif(move moving)
+    }
+    if next is .Some((frame, wait)) {
+        f.due = now + wait
+        f.shown = put(mut r, .Surface, frame, true)
+        return true
+    }
+    false
+}
+
+priv fn run_player(mut s: App, now: u64, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost, ui.MacUnsafeHost, mac.Films } {
+    let .Film(film) = s.film.player else { return false }
+    if !film.ready() { return false }
+    let fresh = false
+    if !s.film.heard {
+        s.film.heard = true
+        s.film.has_sound = film.has_sound()
+        fresh = s.film.has_sound
+    }
+    // While it is dragged, the next moment waits for the frame of the one before. Otherwise none would ever arrive.
+    let since = if s.film.sought is .Some((_, asked)) { asked } else { 0 }
+    if s.film.goal is .Some(goal) && now > since + 300 * MS {
+        film.go(goal)
+        s.film.goal = .None
+        s.film.sought = .Some((goal, now))
+    } else if since > 0 && now > since + 1000 * MS { s.film.sought = .None }
+    let play = s.film.on && !s.film.paused && !s.film.held && s.library_visible && !s.covered && now >= s.film.due && s.film.goal is .None
+    if play != s.film.playing {
+        if play { film.play() } else { film.pause() }
+        s.film.playing = play
+    }
+    let loud = s.film.loud && play
+    if loud != s.film.audible {
+        film.make_loud(loud)
+        s.film.audible = loud
+    }
+    if film.frame() is .Some((frame, time)) {
+        let shown = put(mut r, .PixelBuffer, frame, false)
+        mac.let_go(frame)
+        s.film.shown = s.film.shown || shown
+        // A film that plays on is already a little further when its first frame comes late.
+        let past = if s.film.playing { 0.5 } else { 0.05 }
+        if s.film.sought is .Some((moment, _)) && time < moment + past && time > moment - 0.2 { s.film.sought = .None }
+        if s.film.goal is .None && s.film.sought is .None && !s.film.held { s.film.at = film.now() }
+        fresh = true
+    }
+    fresh
+}
+
+priv fn put(mut r: ui.app.Runner<Win, Msg>, kind: ui.ExternalSource, frame: u64, multiplied: bool) -> bool needs { ui.WindowHost, ui.MacUnsafeHost } {
+    let done = false
+    if ui.ExternalSlot.new(FRAMES) is .Some(slot) { let _ = r.with_window(.Library) { mut w => done = w.bind_external(slot, kind, frame, multiplied) } }
+    done
+}
+
+/// Its frame, to draw over its still.
+fn Film.frame(f: Film) -> Option<ui.ImageId> {
+    if !f.shown { return .None }
+    if ui.ExternalSlot.new(FRAMES) is .Some(slot) { .Some(ui.ImageId.external(slot)) } else { .None }
+}
+
+/// The moment of the key frame before or after this one.
+fn key_frame(frames: Vec<Frame>, at: f64, by: i64) -> Option<f64> {
+    let found: Option<f64> = .None
+    for f in frames {
+        // Going back from just after a key frame means the one before it.
+        if by < 0 && f.at < at - 0.5 { found = .Some(f.at) }
+        if by > 0 && f.at > at + 0.05 && found is .None { found = .Some(f.at) }
+    }
+    if found is .None && by < 0 && !frames.is_empty() { return .Some(frames[0].at) }
+    found
+}
