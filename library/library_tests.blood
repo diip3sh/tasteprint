@@ -1,6 +1,6 @@
 namespace library
 
-priv fn shelf() -> Library { Library { root: "/magpie" } }
+priv fn shelf() -> Library { Library { root: "/tasteprint" } }
 
 priv fn page(title: str, text: str, font: str) -> Evidence {
     Evidence { title: title.clone(), text: text.clone(), fonts: [FontUse { family: font.clone(), weights: [], percent: 100.0 }] }
@@ -129,8 +129,10 @@ test "the profile counts items and carries the user's own words" {
             let font = if link == "c.com" { "Söhne" } else { "Inter" }
             let _ = shelf().run_next({ _ => .Ok(page("x", "", font)) })?
         }
-        std.sys.Fs.make_dir_all("/magpie")?
+        std.sys.Fs.make_dir_all("/tasteprint")?
         std.sys.write_text(shelf().taste_path(), TASTE_TEMPLATE)?
+        assert shelf().profile()?.own_words == ""
+        std.sys.write_text(shelf().taste_path(), OLD_TASTE_TEMPLATE)?
         assert shelf().profile()?.own_words == ""
         std.sys.write_text(shelf().taste_path(), "Quiet.\n")?
         let profile = shelf().profile()?

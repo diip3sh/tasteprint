@@ -1,4 +1,4 @@
-# Magpie
+# Tasteprint
 
 A Mac app that keeps the design work you like, and lets Claude use it as reference.
 
@@ -7,7 +7,7 @@ pictures. Point at one, or choose it with the arrows, to read your note. A video
 closes the bar without saving, and ⌘Return also opens the library. A link you saved before gets the new note as well.
 Pasting a link into the search box opens the same bar.
 
-Magpie captures it in the background, and stores what the link is about:
+Tasteprint captures it in the background, and stores what the link is about:
 
 - a web page: up to six screenshots, its colours, type, corners, shadows, transitions, keyframes, CSS variables and text
 - a post, such as on X or Bluesky, or a project, such as on Dribbble: its own pictures and videos, its words and its author
@@ -26,7 +26,7 @@ You can filter by kind, and search finds everything else: notes, headings, tags,
 kind or a tag is wrong, change it on the page of the save. Yours replace the model's for good, also after you capture or
 read it again.
 
-Closing the window keeps Magpie running, so ⇧⌘K still works. ⌘Q quits.
+Closing the window keeps Tasteprint running, so ⇧⌘K still works. ⌘Q quits.
 
 If another app has ⇧⌘K to itself, the library window says so. The bird in the menu bar always opens the bar.
 
@@ -54,7 +54,7 @@ If another app has ⇧⌘K to itself, the library window says so. The bird in th
 ## Install
 
 ```sh
-brew install --cask diip3sh/tap/magpie
+brew install --cask diip3sh/tap/tasteprint
 ```
 
 It needs a Mac with Apple silicon and macOS 15 or later. Headings and tags need macOS 27 with Apple Intelligence on. It is
@@ -66,15 +66,15 @@ Needs [Blood](https://github.com/anomalyco/blood) 0.0.22 in `~/.blood/bin`.
 
 ```sh
 ./build.sh
-cp -R build/Magpie.app /Applications/
+cp -R build/Tasteprint.app /Applications/
 ```
 
-To update, quit Magpie and delete the old copy first: `rm -rf /Applications/Magpie.app`. Your library is kept elsewhere.
+To update, quit Tasteprint and delete the old copy first: `rm -rf /Applications/Tasteprint.app`. Your library is kept elsewhere.
 
 ## Release
 
 To make a release, raise `CFBundleShortVersionString` and
-`CFBundleVersion` in `app/Info.plist` and the version in `magpie/server.blood`, say what is new in `release/notes.md`, then:
+`CFBundleVersion` in `app/Info.plist` and the version in `tasteprint/server.blood`, say what is new in `release/notes.md`, then:
 
 ```sh
 OWNER=diip3sh ./release.sh           # makes the files in build/release
@@ -86,7 +86,7 @@ The cask and the page people see are in `release/`.
 ## Connect Claude
 
 ```sh
-claude mcp add --scope user magpie -- /Applications/Magpie.app/Contents/MacOS/magpie mcp
+claude mcp add --scope user tasteprint -- /Applications/Tasteprint.app/Contents/MacOS/tasteprint mcp
 ```
 
 The app does not have to be open. Claude can read your taste profile, search the library by words, kind and tags, look at
@@ -95,27 +95,27 @@ the pictures, save links, and describe and tag what it sees. It cannot change yo
 ## Commands
 
 ```
-magpie                      open the app
-magpie hidden               open the app with only its menu bar item, such as at login
-magpie save <link> [note]   save a link
-magpie search [words]       list what matches, or the newest items
-magpie work                 capture and read everything that is waiting
-magpie mcp                  serve the library to an agent over stdio
+tasteprint                      open the app
+tasteprint hidden               open the app with only its menu bar item, such as at login
+tasteprint save <link> [note]   save a link
+tasteprint search [words]       list what matches, or the newest items
+tasteprint work                 capture and read everything that is waiting
+tasteprint mcp                  serve the library to an agent over stdio
 ```
 
 ## Your files
 
-Everything is in `~/Library/Application Support/Magpie`. Write what you like and avoid in `taste.md` there: Claude reads
-it first. Set `MAGPIE_HOME` to use another folder.
+Everything is in `~/Library/Application Support/Tasteprint`, or in `Magpie` beside it if you used the app under that name. Write what you like and avoid in `taste.md` there: Claude reads
+it first. Set `TASTEPRINT_HOME` to use another folder.
 
 ## Tests
 
 ```sh
-blood test library && blood test capture && blood test reader && blood test mac && blood test magpie
+blood test library && blood test capture && blood test reader && blood test mac && blood test tasteprint
 ```
 
-To write pictures of every screen to a folder, set `MAGPIE_GALLERY` to it and `MAGPIE_HOME` to a copy of a library with at
-least three items, and run `blood test magpie --release -k render`. The tests that draw made-up saves also need pictures in
+To write pictures of every screen to a folder, set `TASTEPRINT_GALLERY` to it and `TASTEPRINT_HOME` to a copy of a library with at
+least three items, and run `blood test tasteprint --release -k render`. The tests that draw made-up saves also need pictures in
 `design/`, which are not in the repository because they are other people's work.
 
 See [docs/architecture.md](docs/architecture.md) for how it fits together.

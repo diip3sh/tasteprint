@@ -1,0 +1,272 @@
+namespace tasteprint
+
+// The pictures the app draws by itself. Blood cannot put a file into a program, so they are written out here.
+
+/// The icons side by side, in the order of `Icon`, each at the top left of a cell of 56 by 56 pixels. Red says how much
+/// of a pixel the full part covers, and green the lighter part. `design/mock/icons/masks.py` writes this line, and
+/// `design/mock/icons/CREDITS.md` says where they come from.
+const ICONS: str = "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"
+
+/// The magpie of the empty library: `x` is a dot in the colour of text and `w` one in the colour of the wing.
+const BIRD_DARK: str = r"
+
+
+...................................x.x.x.x
+..................................x.xxx.xxx
+.................................x.x.x.x.x.x.x
+................................x.x.x.x.x.x.x.x
+.................................x.x.x.x.x.x.x.x
+................................x.x.xxx.xxx.xxx.x
+...............................x.x.x.x.x.x...x.xxx
+................................x.x.x.x.x.....x.xxxxx
+...............................x.x.x.x.x.x...x.x.x.x.x.x
+..............................x.x.x.x.x.x.x.xxx.xxxxxxxxxx
+...............................x.x.x.x.x.x.x.x.xxx.xxx.x
+..............................x.x.x.x.x.x.x.x.x.xxxxx
+...............................x.x.x.x.x.x.x.x.x.x
+..............................x.x.x.x.x.x.x.x.x.xxx
+.............................x.x.x.x.x.x.x.x.x.x.x
+..............................x.x.x.x.x.x.x.x.x.x.x
+...............................x...x...x.x.x.x.x.x
+............................x.xwwwx.x.x.x.x.x.x.x.x
+.............................x.www.w.x.x.x.x.x.x.x
+............................x.wwwwwww.x.x.x.x.x.xx
+...........................x.w.w.w.w.x.x...x..xxxx
+..........................x.wwwwwwwwwwx.x.x.xxxxxx
+.........................x...w.w.w.w.w.x.xxxxxxxx
+........................x.xwwwwww.www.x.xxxxxxxxx
+...........................w.w.w.w.w.w.x.xxx.xxx
+........................x.wwwwwwwww.wwxxxxxxxxxx
+.........................w.w.w.w.w.w.w.xxxxxxxxx
+......................x.x.www.www.w.wxxxxxxxxxx
+.........................w.w.w.w.w.w.xxx.xxx.x
+......................xwwww.www.www.xxxxxxxxx
+.....................x.w.w.w.w.w.w.xxx.xxx.xx
+......................www.www.w.w.xxxxxxxxxx
+.......................w.w.w.w.w...x.xxx.xx
+.....................ww.www.www.xxxxxxxxxx
+.....................w.w.w.w.x...x.xxx.x
+....................x.w.w.x.x.x.xxxxxxx
+...................x.w.........x.x.x
+..................x.x.x.x.x.x.xxxx
+.................x.x.x.x.x.x.x
+..............x.x.x.x.x.x.x
+...............x...x...x
+............x.x.x.x.x.x
+.............x...x
+..........x.x.x.x.x
+...........x...x
+......x.x.x.x
+.....x...x
+......x.x
+
+
+
+
+"
+
+const BIRD_LIGHT: str = r"
+
+
+...................................x.x.x.x
+..................................xxxxxxxxxx
+.................................x.x.x.x.x.x.x
+................................xxxxxxxxxxxxxxx
+.................................x.x.x.x.x.x.x.x
+...............................xxxxxxxxxxxxxxxxxx
+...............................xxx.xxx.x.x...x.xxxx
+...............................xxxxxxxxxxx...xxxxxxxx
+...............................x.x.x.x.x.x...x.xxxxxxxxx
+..............................xxxxxxxxxxxxxxxxxxxxxxxxxxxx
+...............................xxx.xxx.xxx.x.x.xxxxxxxxx
+..............................xxxxxxxxxxxxxxxxxxxxxxx
+...............................x.x.x.x.x.x.x.x.x.xx
+..............................xxxxxxxxxxxxxxxxxxxxx
+.............................x.xxx.xxx.xxx.xxx.xxx
+.............................xxxxxxxxxxxxxxxxxxxxxx
+.............................xxx.xxx.x.x.x.x.x.x.x
+............................xxxwwwxxxxxxxxxxxxxxxxx
+...........................xxx.www.wxx.xxx.xxx.xxx
+...........................xxxwwwwwwwxxxxxxxxxxx
+..........................xx.w.w.w.w.xxx.x.x.x
+.........................xxxwwwwwwwwwwxxxxxxx...x
+........................xx.x.w.w.w.w.w.xxx
+........................xxxwwwwww.www.xx..x
+.......................x.xxw.w.w.w.w.wx
+.......................xxxwwwwwwwww.ww..x...x
+......................xxxw.w.w.w.w.w.w.........x
+......................xxx.www.www.w.w.x...x...x
+.....................xxx.w.w.w.w.w.w
+.....................xxwwww.www.www.x...x...xx
+.....................xxw.w.w.w.w.w
+.....................xwww.www.w.w.x...x...x
+.....................x.w.w.w.w.w.x
+.....................ww.www.wwwxx.x.x.x.x
+.....................w.w.w.w.xxxx
+....................x.w.w.xxxxxx..x...x
+...................x.w.xxxxxxxx
+.................xxxxxxxxxxxxxx.x
+.................x.xxx.xxx.xxx
+..............xxxxxxxxxxxxxx
+.............x.x.x.x.x.x.x
+............xxxxxxxxxxx
+...........x.x.x.x.x
+..........xxx.xxxxx
+.......x.x.x.x.x
+......x.xxxxxx
+.....x.x.x.x
+......xxx
+
+
+
+
+"
+
+/// In the order they have in `ICONS`.
+@derive(Copy, Eq)
+pub enum Icon {
+    All, Website, Gallery, App, Component, Motion, Type, Brand, Graphic, Tool, Article, Other, Down
+    /// The arrow of Open page. It is the one of `Out` in the colour of the text.
+    Page
+    Film, Pictures
+    Play, Out, Add, Back, More
+}
+
+const ICON_CELL: u64 = 56
+/// Beside a word.
+const ICON: f32 = 16.0
+
+/// How large an icon is drawn. Five have a disc of their own, which is the whole button.
+fn icon_size(which: Icon) -> f32 { match which { .Page | .Out | .Add | .Back | .More => ROW, .Play => 18.0, _ => ICON } }
+
+/// Dots are squares of this size, and those of the bird are smaller.
+const DOT: u64 = 4
+const BIRD_DOT: u64 = 3
+const BIRD: ui.Size = ui.Size { w: 192.0, h: 168.0 }
+/// Pictures have two pixels for each point.
+const SHARP: u64 = 2
+
+/// What the app draws, on the graphics card, in the colours of one theme.
+pub struct Art {
+    dark: bool
+    /// Two for each icon: as it rests, and when it is chosen or pointed at.
+    icons: Vec<ui.ImageId>
+    bird: ui.ImageId
+}
+
+fn Art.icon(art: Art, which: Icon, lit: bool) -> ui.ImageId { art.icons[place_of_icon(which) * 2 + if lit { 1 } else { 0 }] }
+
+priv fn all_icons() -> Vec<Icon> {
+    [.All, .Website, .Gallery, .App, .Component, .Motion, .Type, .Brand, .Graphic, .Tool, .Article, .Other, .Down, .Page, .Film, .Pictures, .Play, .Out, .Add, .Back, .More]
+}
+
+priv fn place_of_icon(which: Icon) -> u64 {
+    let all = all_icons()
+    for at in 0..all.len() { if all[at] == which { return at } }
+    0
+}
+
+/// The colour of an icon, and of what it stands on: as it rests, and lit.
+priv fn inks_of(which: Icon, l: Look) -> ((ui.Color, ui.Color), (ui.Color, ui.Color)) {
+    match which {
+        // On a picture everything is white. What it stands on is black, with the picture faintly through it.
+        .Film | .Pictures | .Play | .Out => ((WHITE, ui.Color.from_rgb(0x333333, 1.0)), (WHITE, ui.Color.from_rgb(0x333333, 1.0)))
+        .Page | .Add | .Back | .More => ((l.text, l.disc), (l.text, l.disc))
+        _ => ((l.second, l.pill), (l.page, l.text))
+    }
+}
+
+fn make_art(mut w: ui.Window, dark: bool) -> Option<Art> needs { ui.WindowHost } {
+    let .Some(masks) = icon_masks() else { return .None }
+    let l = look(dark)
+    let icons: Vec<ui.ImageId> = []
+    for which in all_icons() {
+        let side = (icon_size(which) * SHARP.to_f32()).to_u64()
+        let (rest, lit) = inks_of(which, l)
+        for (ink, ground) in [rest, lit] { icons.push(w.upload_image(colored(masks, place_of_icon(which), side, ink, ground), side, side)) }
+    }
+    let bird = bird_picture(dark)
+    .Some(Art { dark, icons, bird: w.upload_image(bird.pixels, bird.w.to_u64(), bird.h.to_u64()) })
+}
+
+fn drop_art(mut w: ui.Window, move art: Art) needs { ui.WindowHost } {
+    for id in art.icons { w.release_image(id) }
+    w.release_image(art.bird)
+}
+
+priv fn icon_masks() -> Option<image.Image> {
+    try { .Some(image.decode(std.enc.base64_decode_vec(ICONS, .Standard)?, image.Caps {})?) } catch { _ => .None }
+}
+
+/// One icon in one colour, for one ground.
+priv fn colored(masks: image.Image, at: u64, side: u64, ink: ui.Color, ground: ui.Color) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let hex = hex_of(ink)
+    for y in 0..side {
+        for x in 0..side {
+            let from = (y * masks.w.to_u64() + at * ICON_CELL + x) * 4
+            let full = masks.pixels[from].to_f32() / 255.0
+            let soft = masks.pixels[from + 1].to_f32() / 255.0
+            push_pixel(mut out, hex, (looks_like(full + soft * (1.0 - full), ink, ground) * 255.0 + 0.5).to_u8())
+        }
+    }
+    out
+}
+
+priv fn push_pixel(mut out: Vec<u8>, ink: u32, alpha: u8) {
+    out.push(((ink >> 16u32) & 0xFFu32).to_u8())
+    out.push(((ink >> 8u32) & 0xFFu32).to_u8())
+    out.push((ink & 0xFFu32).to_u8())
+    out.push(alpha)
+}
+
+/// Paints squares of `dot` points where `ink` gives a colour. They keep `edge` pixels away from every side.
+priv fn squares(w: u64, h: u64, dot: u64, edge: u64, ink: |u64, u64| -> Option<u32>) -> image.Image {
+    let pixels: Vec<u8> = []
+    let (wide, high, cell) = (w * SHARP, h * SHARP, dot * SHARP)
+    let across = (wide - 2 * edge) / cell
+    let down = (high - 2 * edge) / cell
+    let line: Vec<Option<u32>> = []
+    let row_shown: Option<u64> = .None
+    for y in 0..high {
+        let row: Option<u64> = if y >= edge && (y - edge) / cell < down { .Some((y - edge) / cell) } else { .None }
+        if row != row_shown {
+            line = []
+            if row is .Some(at) { for col in 0..across { line.push(ink(col, at)) } }
+            row_shown = row
+        }
+        for x in 0..wide {
+            let here: Option<u32> = if x < edge || (x - edge) / cell >= line.len() { .None } else { line[(x - edge) / cell] }
+            if here is .Some(colour) { push_pixel(mut pixels, colour, 255) } else { push_pixel(mut pixels, 0, 0) }
+        }
+    }
+    image.Image { w: wide.to_u32(), h: high.to_u32(), pixels }
+}
+
+priv fn bird_picture(dark: bool) -> image.Image {
+    let rows = (if dark { BIRD_DARK } else { BIRD_LIGHT }).split("\n")
+    let (text, wing) = if dark { (TEXT_DARK, WING_DARK) } else { (TEXT_LIGHT, WING_LIGHT) }
+    squares(BIRD.w.to_u64(), BIRD.h.to_u64(), BIRD_DOT, 0) { col, row =>
+        if row >= rows.len() || col >= rows[row].len() { return .None }
+        match std.text.byte(rows[row], col) { 'x' => .Some(text), 'w' => .Some(wing), _ => .None }
+    }
+}
+
+/// How full each cell of a 4 by 4 block has to be before it gets its dot, in sixteenths.
+priv fn threshold(col: u64, row: u64) -> f32 {
+    let order: [f32; 16] = [0.5, 8.5, 2.5, 10.5, 12.5, 4.5, 14.5, 6.5, 3.5, 11.5, 1.5, 9.5, 15.5, 7.5, 13.5, 5.5]
+    order[row % 4 * 4 + col % 4] / 16.0
+}
+
+/// The dots of a save that has no picture yet. While it waits there are few of them. While it is captured they
+/// thicken from the top, and reach the bottom after 70 seconds, when a capture gives up.
+fn dots(size: ui.Size, seconds: Option<u64>, dark: bool) -> image.Image {
+    let ink: u32 = if dark { 0x3A3A37 } else { 0xCDCBC4 }
+    // Sixteen points from one of the few dots to the next, and as much room at the left as at the right.
+    let edge = std.num.max(size.w - 4.0 - ((size.w - 16.0) / 16.0).floor() * 16.0, 0.0).to_u64()
+    squares(size.w.to_u64(), size.h.to_u64(), DOT, edge) { col, row =>
+        let down = (row * DOT).to_f32() / size.h
+        let thick = if seconds is .Some(n) { (n.to_f32() / 34.0 - down / 0.6) * 0.95 } else { 0.0 }
+        if std.num.clamp(thick, 0.04, 0.72) > threshold(col, row) { .Some(ink) } else { .None }
+    }
+}

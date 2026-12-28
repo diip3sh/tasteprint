@@ -1,0 +1,85 @@
+namespace tasteprint
+
+const NO_MODS: ui.Mods = ui.Mods {}
+const COMMAND: ui.Mods = ui.Mods { cmd: true }
+const ONE: u32 = '1'
+
+/// The keys that work now. Single letters are only keys while nothing is being written, because the window gets
+/// them before a field does.
+fn declare_keys(s: App, grown: f32, mut v: ui.View<Msg>) {
+    // Works in every app. It belongs to this window because the bar has none until it opens.
+    v.key(.Hotkey { id: SUMMON }, NO_MODS, .Summon)
+    v.key(.Char { ch: '=' }, COMMAND, .Bigger { by: 1 })
+    v.key(.Char { ch: '=' }, ui.Mods { cmd: true, shift: true }, .Bigger { by: 1 })
+    v.key(.Char { ch: '-' }, COMMAND, .Bigger { by: -1 })
+    v.key(.Char { ch: 'f' }, COMMAND, .Find)
+    if s.typing { return }
+    if !(s.menu is .None) { return menu_keys(s, mut v) }
+    if s.open is .Some(_) { page_keys(s, grown, mut v) } else { shelf_keys(s, mut v) }
+    if subject(s) is .Some(_) { save_keys(mut v) }
+    v.key(.Char { ch: 'v' }, COMMAND, .Paste)
+}
+
+priv fn letter(mut v: ui.View<Msg>, ch: u8, move msg: Msg) { v.key(.Char { ch: ch.to_u32() }, NO_MODS, move msg) }
+
+/// What works on the open save and on the chosen one.
+priv fn save_keys(mut v: ui.View<Msg>) {
+    let acts: Vec<(u8, Act)> = [('e', .Note), ('c', .Kind), ('t', .Tags), ('o', .Page), ('f', .Files), ('r', .Capture)]
+    for (ch, act) in acts { letter(mut v, ch, .Do { act }) }
+    v.key(.Char { ch: 'c' }, COMMAND, .Do { act: .Copy })
+    v.key(.Backspace, COMMAND, .Do { act: .Delete })
+    v.key(.Char { ch: 'k' }, COMMAND, .OpenMenu { menu: .Save, at: .Some(0), fade: false })
+}
+
+priv fn shelf_keys(s: App, mut v: ui.View<Msg>) {
+    v.key(.Left, NO_MODS, .Go { across: -1, down: 0 })
+    v.key(.Right, NO_MODS, .Go { across: 1, down: 0 })
+    v.key(.Up, NO_MODS, .Go { across: 0, down: -1 })
+    v.key(.Down, NO_MODS, .Go { across: 0, down: 1 })
+    letter(mut v, '/', .Find)
+    if s.at != 0 {
+        v.key(.Enter, NO_MODS, .OpenSelected)
+        v.key(.Space, NO_MODS, .OpenSelected)
+    }
+    if s.at != 0 || !s.query.is_empty() { v.key(.Escape, NO_MODS, .Escape) }
+    letter(mut v, '0', .Show { kind: "" })
+    if s.kinds.len() < 2 { return }
+    for at in 0..std.num.min(s.kinds.len(), 9) { v.key(.Char { ch: ONE + at.to_u32() }, NO_MODS, .Show { kind: s.kinds[at].value.clone() }) }
+}
+
+priv fn page_keys(s: App, grown: f32, mut v: ui.View<Msg>) {
+    // While the picture still grows it turns back from where it is. After that a key does not animate.
+    v.key(.Escape, NO_MODS, if grown < 1.0 { .Back { grow: true } } else { .Escape })
+    v.key(.Right, NO_MODS, .Step { by: 1 })
+    v.key(.Left, NO_MODS, .Step { by: -1 })
+    letter(mut v, 'j', .Step { by: 1 })
+    letter(mut v, 'k', .Step { by: -1 })
+    v.key(.Down, NO_MODS, .NextFile { by: 1 })
+    v.key(.Up, NO_MODS, .NextFile { by: -1 })
+    if !s.film.is_on() { return }
+    v.key(.Space, NO_MODS, .Play)
+    letter(mut v, 'm', .Sound)
+    letter(mut v, ',', .KeyFrame { by: -1 })
+    letter(mut v, '.', .KeyFrame { by: 1 })
+}
+
+/// The arrows move in the menu, and every key written in it works while it is open.
+priv fn menu_keys(s: App, mut v: ui.View<Msg>) {
+    v.key(.Escape, NO_MODS, .CloseMenu)
+    v.key(.Down, NO_MODS, .MenuGo { by: 1 })
+    v.key(.Up, NO_MODS, .MenuGo { by: -1 })
+    v.key(.Enter, NO_MODS, .MenuChoose)
+    if s.menu is .Save {
+        save_keys(mut v)
+        v.key(.Char { ch: 'k' }, COMMAND, .CloseMenu)
+        if s.film.is_on() {
+            v.key(.Space, NO_MODS, .Play)
+            letter(mut v, 'm', .Sound)
+        }
+        return
+    }
+    v.key(.Space, NO_MODS, .MenuChoose)
+    if s.menu is .Filters {
+        for at in 0..std.num.min(s.kinds.len(), 9) { v.key(.Char { ch: ONE + at.to_u32() }, NO_MODS, .Show { kind: s.kinds[at].value.clone() }) }
+    }
+}

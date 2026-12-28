@@ -64,7 +64,7 @@ priv fn draw_canvas(view: View, sheet: Sheet, small: Option<image.Image>, most_m
     let w = std.f64.floor((CANVAS_AREA * shape).sqrt())
     let h = std.f64.floor(w / shape) + 2.0 * CANVAS_EDGE
     let node = if sheet.node.is_empty() { "" } else { "&node-id=${sheet.node}" }
-    let embed = "https://embed.figma.com/${sheet.kind}/${sheet.key}?embed-host=magpie$node&theme=light&footer=false&viewport-controls=false&page-selector=false&hide-ui=1"
+    let embed = "https://embed.figma.com/${sheet.kind}/${sheet.key}?embed-host=tasteprint$node&theme=light&footer=false&viewport-controls=false&page-selector=false&hide-ui=1"
     view.show("<!doctype html><style>*{margin:0;border:0}iframe{display:block;width:100vw;height:100vh}</style><iframe src=\"$embed\"></iframe>", w, h)
 
     let ends = left_ms() - std.num.min(left_ms(), most_ms)

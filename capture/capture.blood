@@ -35,10 +35,10 @@ priv fn read_image(path: str, out: str) -> library.Evidence needs { std.sys.Fs }
 }
 
 /// WebKit needs a main thread, and a page can hang or crash it, so each page gets its own process:
-/// `magpie-page <url> <out>`, which is `capture.main` and sits beside this program.
+/// `tasteprint-page <url> <out>`, which is `capture.main` and sits beside this program.
 priv fn in_child_process(url: str, out: str) -> Result<library.Evidence, str> needs { std.sys.Process } {
     try {
-        let child = std.sys.command(std.path.join(std.path.parent(std.sys.Process.self_path()?)?, "magpie-page"))
+        let child = std.sys.command(std.path.join(std.path.parent(std.sys.Process.self_path()?)?, "tasteprint-page"))
         std.sys.arg(mut child, url)
         std.sys.arg(mut child, out)
         std.sys.timeout(mut child, CHILD_NS)
@@ -56,12 +56,12 @@ priv fn reason(stderr: str) -> str {
     found
 }
 
-const SAYS: str = "magpie: "
+const SAYS: str = "tasteprint: "
 
 /// The child. Prints the evidence, or the reason there is none.
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let (.Some(url), .Some(out)) = (std.sys.Env.arg(0), std.sys.Env.arg(1)) else {
-        std.sys.Stdio.eprintln("usage: magpie-page <url> <folder>")
+        std.sys.Stdio.eprintln("usage: tasteprint-page <url> <folder>")
         return 2
     }
     provide { Web, Callbacks, Classes, objc.BlockSys, objc.DarwinBlockRuntime } {

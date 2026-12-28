@@ -107,7 +107,7 @@ priv fn store_piece(view: View, seen: Seen, form: str, link: str, out: str) -> O
     })?)
 }
 
-/// The parts Magpie reads of an oEmbed answer, the standard way for a site to describe one of its pages.
+/// The parts Tasteprint reads of an oEmbed answer, the standard way for a site to describe one of its pages.
 @derive(std.Json, Default)
 priv struct About {
     title: str = ""

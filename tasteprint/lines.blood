@@ -1,0 +1,61 @@
+namespace tasteprint
+
+/// `text` broken into at most `most` lines that fit in `width`. What does not fit ends with an ellipsis, which the
+/// toolkit does not add by itself. A line break in the text stays one.
+fn lines(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = text.split("\n")
+    for at in 0..parts.len() {
+        let line = ""
+        for word in parts[at].split(" ") {
+            let longer = if line.is_empty() { word.clone() } else { "$line $word" }
+            if line.is_empty() || fits(mut v, longer, font, width) { line = longer; continue }
+            if out.len() + 1 == most {
+                out.push(cut(mut v, longer, font, width))
+                return out
+            }
+            out.push(line)
+            line = word.clone()
+        }
+        // Whatever comes after the last line that is shown.
+        let more = out.len() + 1 == most && at + 1 < parts.len()
+        out.push(if more { cut_short(mut v, line, font, width) } else { cut(mut v, line, font, width) })
+        if out.len() == most { return out }
+    }
+    out
+}
+
+/// The longest start of `text` that fits with an ellipsis, or all of it.
+fn cut(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> str {
+    if fits(mut v, text, font, width) { text.clone() } else { cut_short(mut v, text, font, width) }
+}
+
+priv fn cut_short(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> str {
+    let low: u64 = 0
+    let high = text.len()
+    while low < high {
+        let middle = (low + high + 1) / 2
+        if fits(mut v, start_of(text, middle), font, width) { low = middle } else { high = middle - 1 }
+    }
+    start_of(text, low)
+}
+
+priv fn start_of(text: str, bytes: u64) -> str { "${text[0..text.floor_char_boundary(bytes)].trim()}…" }
+
+/// No letter of SF is wider than its size, so most short words need no measuring.
+priv fn fits(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> bool {
+    text.len().to_f32() * font.size_pt <= width || v.measure_text(text, font) <= width
+}
+
+/// Lines of text under each other.
+fn paragraph(mut v: ui.View<Msg>, key: str, broken: Vec<str>, line_h: f32, style: ui.StyleId) {
+    v.col(key, ui.Box {}) { mut v =>
+        for at in 0..broken.len() { v.text_box("line$at", broken[at], .Fill, .Fixed(line_h), style) }
+    }
+}
+
+/// One line that ends with an ellipsis when it is too long.
+fn one_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, width: f32, line_h: f32, color: ui.Color) {
+    let shown = cut(mut v, text, sf(size, face), width)
+    v.text_box(key, shown, .Fixed(width), .Fixed(line_h), words(mut v, size, face, color))
+}

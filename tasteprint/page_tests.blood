@@ -1,0 +1,84 @@
+namespace tasteprint
+
+test "sizes are listed once, the largest first" {
+    assert sizes_of(["14px / 21px", "32px", "14px", "0.5px", "18.4px / 1"]) == ["32", "18", "14"]
+}
+
+test "corners go from small to round, and the round one stays" {
+    assert corners_of(["8px", "0px", "50%", "9999px", "4px 8px"]) == [4, 8, FULL_CORNER]
+    let many = corners_of(["1px", "2px", "3px", "4px", "5px", "6px", "7px", "8px", "50%"])
+    assert many.len() == MOST_CORNERS && many[many.len() - 1] == FULL_CORNER
+}
+
+test "the same animation at several speeds is one line" {
+    let moves = moves_of([
+        library.Motion { what: "animation spin", duration: "2s", easing: "linear", uses: 1 }
+        library.Motion { what: "animation spin", duration: "800ms", easing: "linear", uses: 1 }
+        library.Motion { what: "opacity", duration: "0.2s", easing: "ease", uses: 1 }
+        library.Motion { what: "color", duration: "200ms", easing: "ease", uses: 1 }
+        library.Motion { what: "--angle", duration: "1s", easing: "ease-in", uses: 1 }
+    ])
+    assert moves == [Move { what: "spin", easing: "linear", shortest: 0.8, longest: 2.0 }, Move { what: "opacity", easing: "ease", shortest: 0.2, longest: 0.2 }]
+    assert moves_of([library.Motion { what: "animation x1xxuydj-B", duration: "0.2s", easing: "ease", uses: 1 }])[0].what == "animation"
+    assert [short(s) for s in [0.8f64, 2.0, 0.05, 0.25]] == ["0.8", "2", "0.05", "0.25"]
+}
+
+test "curves are read, and steps are not" {
+    assert curve_of("cubic-bezier(0.2, 0, 0, 1)") == .Some((0.2, 0.0, 0.0, 1.0))
+    assert !(curve_of("ease-out") is .None)
+    assert curve_of("steps(4, end)") is .None
+}
+
+test "from key frame to key frame" {
+    let frames = [Frame { path: "", at } for at in [0.0f64, 4.0, 8.0]]
+    assert key_frame(frames, 0.0, 1) == .Some(4.0)
+    assert key_frame(frames, 4.1, 1) == .Some(8.0)
+    assert key_frame(frames, 9.0, 1) is .None
+    // Just after one, back is the one before it.
+    assert key_frame(frames, 4.2, -1) == .Some(0.0)
+    assert key_frame(frames, 7.0, -1) == .Some(4.0)
+    assert key_frame(frames, 0.1, -1) == .Some(0.0)
+}
+
+test "a strip shows the file on show in its middle, and never slides past its ends" {
+    let widths: Vec<f32> = [80.0 for _ in 0..10]
+    let whole = 10.0f32 * 80.0 + 9.0 * STRIP_GAP
+    assert strip_slid(widths, 0, 300.0, whole) == 0.0
+    assert strip_slid(widths, 9, 300.0, whole) == whole - 300.0
+    assert strip_slid(widths, 5, 300.0, whole) == 5.0 * (80.0 + STRIP_GAP) + 40.0 - 150.0
+    assert strip_slid(widths, 5, 2000.0, whole) == 0.0
+}
+
+priv fn filters_in(kinds: Vec<library.Count>, room: f32) -> Vec<str> { shown_filters(kinds, "", room, { text => text.len().to_f32() * 7.0 }) }
+
+test "the kinds that fit are filters, and More never holds one alone" {
+    let kinds = [library.Count { value: kind.clone(), items: 2 } for kind in ["website", "component", "graphic", "tool", "type", "app", "gallery"]]
+    let six = kinds.clone()
+    six.truncate(6)
+    assert filters_in(six, 2000.0).len() == 6
+    // Seven are too many to read at a glance.
+    assert filters_in(kinds, 2000.0).len() == 5
+    let before: u64 = 0
+    for room in [240.0f32, 340.0, 440.0, 540.0, 640.0, 740.0] {
+        let shown = filters_in(six, room)
+        assert shown.len() != 5 && shown.len() >= before
+        before = shown.len()
+        // All, those that fit, and More if there are others.
+        let used = pill_width(21.0, .Kind(.All))
+        for kind in shown { used += BETWEEN_PILLS + pill_width(kind_filter(kind).len().to_f32() * 7.0, .Kind(kind_icon(kind))) }
+        if shown.len() < 6 { used += BETWEEN_PILLS + pill_width(28.0, .More) }
+        assert used <= room
+    }
+    assert before == 6
+    six.truncate(1)
+    assert filters_in(six, 2000.0).is_empty()
+}
+
+test "every kind has a picture of its own, and one that is not known a neutral one" {
+    let seen: Vec<Icon> = [.All, .Other]
+    for kind in library.kinds() {
+        assert !seen.contains(kind_icon(kind))
+        seen.push(kind_icon(kind))
+    }
+    assert kind_icon("poster") == .Other
+}

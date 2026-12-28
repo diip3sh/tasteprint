@@ -71,7 +71,7 @@ priv fn refusal() -> Option<i64> needs { Web, Callbacks, Classes } {
     if code >= 400 { .Some(code) } else { .None }
 }
 
-/// Shows a page of Magpie's own making.
+/// Shows a page of Tasteprint's own making.
 pub fn View.show(view: View, html: str, w: f64, h: f64) needs { Page } {
     Web.set_size(view.window, objc.CgSize.new(w, h))
     forget()

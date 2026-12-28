@@ -175,24 +175,24 @@ priv fn left_ms() -> u64 needs { Web, std.sys.Clock } {
     BUDGET_MS - std.num.min(spent, BUDGET_MS)
 }
 
-priv const STARTED: str = "magpie.started"
-priv const FINISHED: str = "magpie.finished"
-priv const STATUS: str = "magpie.status"
-priv const PROBLEM: str = "magpie.problem"
-priv const RESULT: str = "magpie.result"
-priv const ERROR: str = "magpie.error"
+priv const STARTED: str = "tasteprint.started"
+priv const FINISHED: str = "tasteprint.finished"
+priv const STATUS: str = "tasteprint.status"
+priv const PROBLEM: str = "tasteprint.problem"
+priv const RESULT: str = "tasteprint.result"
+priv const ERROR: str = "tasteprint.error"
 
 priv extern service Callbacks {
-    @c_symbol("magpie_on_response")
+    @c_symbol("tasteprint_on_response")
     fn on_response() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj, Obj) -> ()>
-    @c_symbol("magpie_on_finished")
+    @c_symbol("tasteprint_on_finished")
     fn on_finished() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Option<Obj>) -> ()>
-    @c_symbol("magpie_on_failed")
+    @c_symbol("tasteprint_on_failed")
     fn on_failed() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Option<Obj>, Obj) -> ()>
 }
 
 /// `webView:decidePolicyForNavigationResponse:decisionHandler:`
-@c_fn("magpie_on_response")
+@c_fn("tasteprint_on_response")
 pub fn on_response(this: Obj, cmd: objc.ObjcSel, view: Obj, answer: Obj, decide: Obj) {
     provide { Web } {
         let showable = Web.can_show(answer)
@@ -209,13 +209,13 @@ pub fn on_response(this: Obj, cmd: objc.ObjcSel, view: Obj, answer: Obj, decide:
 }
 
 /// `webView:didFinishNavigation:`
-@c_fn("magpie_on_finished")
+@c_fn("tasteprint_on_finished")
 pub fn on_finished(this: Obj, cmd: objc.ObjcSel, view: Obj, navigation: Option<Obj>) {
     provide { Web } { put(FINISHED, ns("yes")) }
 }
 
 /// `webView:didFailProvisionalNavigation:withError:`
-@c_fn("magpie_on_failed")
+@c_fn("tasteprint_on_failed")
 pub fn on_failed(this: Obj, cmd: objc.ObjcSel, view: Obj, navigation: Option<Obj>, error: Obj) {
     provide { Web } {
         // -999 is WebKit replacing one navigation with the next, as in a redirect by script.
@@ -235,7 +235,7 @@ priv extern service Classes {
 
 /// An object that leaves the answers of a navigation in the inbox. `None` if this process already made one.
 priv fn navigation_delegate() -> Option<Obj> needs { Web, Callbacks, Classes } {
-    let .Some(cls) = Classes.allocate(Web.object_class(), c"MagpieNavigation", 0) else { return .None }
+    let .Some(cls) = Classes.allocate(Web.object_class(), c"TasteprintNavigation", 0) else { return .None }
     let _ = Classes.add_response(cls, Classes.selector(c"webView:decidePolicyForNavigationResponse:decisionHandler:"), Callbacks.on_response(), c"v@:@@@?")
     let _ = Classes.add_finished(cls, Classes.selector(c"webView:didFinishNavigation:"), Callbacks.on_finished(), c"v@:@@")
     let _ = Classes.add_failed(cls, Classes.selector(c"webView:didFailProvisionalNavigation:withError:"), Callbacks.on_failed(), c"v@:@@@")

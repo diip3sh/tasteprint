@@ -83,13 +83,13 @@ pub extern service Cocoa {
     @objc("delegate") fn delegate(window: Obj) -> Option<Obj>
     @objc("occlusionState") fn seen(window: Obj) -> u64
 
-    @c_symbol("magpie_menu_chose")
+    @c_symbol("tasteprint_menu_chose")
     fn on_chose() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> ()>
-    @c_symbol("magpie_should_close")
+    @c_symbol("tasteprint_should_close")
     fn on_should_close() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> bool>
-    @c_symbol("magpie_reopened")
+    @c_symbol("tasteprint_reopened")
     fn on_reopened() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj) -> ()>
-    @c_symbol("magpie_right_click")
+    @c_symbol("tasteprint_right_click")
     fn on_right_click() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> ()>
     fn class_named(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
     fn allocate(parent: objc.ObjcClass, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
@@ -131,7 +131,7 @@ priv fn can_have(key: u32, modifiers: u32) -> bool needs { Keys } {
 }
 
 const UTF8: u64 = 4
-const PIPE: str = "magpie.menu.pipe"
+const PIPE: str = "tasteprint.menu.pipe"
 
 priv fn ns(text: str) -> Obj needs { Cocoa } {
     provide { std.mem.Arena } {
@@ -143,26 +143,26 @@ priv fn ns(text: str) -> Obj needs { Cocoa } {
 priv fn kept() -> Obj needs { Cocoa } { Cocoa.thread_dictionary(Cocoa.main_thread(Cocoa.thread_class())) }
 
 /// A menu item was chosen. AppKit calls this, so all it can do is write the item's letter to the pipe.
-@c_fn("magpie_menu_chose")
+@c_fn("tasteprint_menu_chose")
 pub fn chose(this: Obj, cmd: objc.ObjcSel, item: Obj) {
     provide { Cocoa } { send(Cocoa.letter(item)) }
 }
 
 /// A window asks whether it may close. It may not: the app hides it.
-@c_fn("magpie_should_close")
+@c_fn("tasteprint_should_close")
 pub fn should_close(this: Obj, cmd: objc.ObjcSel, window: Obj) -> bool {
     provide { Cocoa } { send(ns("c")) }
     false
 }
 
 /// The app was opened while it runs, such as from the Dock. `ui` does not pass this on.
-@c_fn("magpie_reopened")
+@c_fn("tasteprint_reopened")
 pub fn reopened(this: Obj, cmd: objc.ObjcSel, event: Obj, reply: Obj) {
     provide { Cocoa } { send(ns("l")) }
 }
 
 /// `ui` drops the right mouse button. Where it was pressed is where the pointer is, and `ui` knows that.
-@c_fn("magpie_right_click")
+@c_fn("tasteprint_right_click")
 pub fn right_clicked(this: Obj, cmd: objc.ObjcSel, event: Obj) {
     provide { Cocoa } { send(ns("r")) }
 }
@@ -180,7 +180,7 @@ priv fn send(letter: Obj) needs { Cocoa } {
 /// Puts the item in the menu bar. `take` has an answer whenever the returned descriptor is readable.
 /// Call it once, on the main thread.
 pub fn install() -> Option<i32> needs { Cocoa } {
-    let .Some(cls) = Cocoa.allocate(Cocoa.object_class(), c"MagpieMenu", 0) else { return .None }
+    let .Some(cls) = Cocoa.allocate(Cocoa.object_class(), c"TasteprintMenu", 0) else { return .None }
     let action = Cocoa.selector(c"chose:")
     let _ = Cocoa.add_method(cls, action, Cocoa.on_chose(), c"v@:@")
     let reopen = Cocoa.selector(c"reopened:reply:")
@@ -191,21 +191,21 @@ pub fn install() -> Option<i32> needs { Cocoa } {
     // -1 is NSVariableStatusItemLength.
     let item = Cocoa.status_item(Cocoa.system_bar(Cocoa.bar_class()), -1.0)
     if Cocoa.button(item) is .Some(button) {
-        if Cocoa.symbol(Cocoa.image_class(), ns("bird"), ns("Magpie")) is .Some(bird) { Cocoa.set_image(button, bird) }
+        if Cocoa.symbol(Cocoa.image_class(), ns("bird"), ns("Tasteprint")) is .Some(bird) { Cocoa.set_image(button, bird) }
     }
     let menu = Cocoa.make(Cocoa.menu_class())
-    let save = entry("Save to Magpie…", "s", "k", action, target)
+    let save = entry("Save to Tasteprint…", "s", "k", action, target)
     // Command and Shift, like the global shortcut.
     Cocoa.set_modifiers(save, 0x120000)
     Cocoa.add(menu, save)
     Cocoa.add(menu, entry("Open library", "l", "", action, target))
     Cocoa.add(menu, Cocoa.separator(Cocoa.item_class()))
-    Cocoa.add(menu, entry("Quit Magpie", "q", "q", action, target))
+    Cocoa.add(menu, entry("Quit Tasteprint", "q", "q", action, target))
     Cocoa.set_menu(item, menu)
     // The dictionary keeps all three alive.
     Cocoa.set(kept(), pipe, ns(PIPE))
-    Cocoa.set(kept(), item, ns("magpie.menu.item"))
-    Cocoa.set(kept(), target, ns("magpie.menu.target"))
+    Cocoa.set(kept(), item, ns("tasteprint.menu.item"))
+    Cocoa.set(kept(), target, ns("tasteprint.menu.target"))
     // 'aevt' and 'rapp'.
     Cocoa.handle_event(Cocoa.events(Cocoa.events_class()), target, reopen, 0x61657674, 0x72617070)
     .Some(Cocoa.descriptor(Cocoa.reader(pipe)))
@@ -250,7 +250,7 @@ pub fn hear_close(title: str) -> bool needs { Cocoa } {
     // Every window of `ui` has a delegate of its own. This one gets a class of its own, with one other answer.
     let .Some(window) = window_called(title) else { return false }
     let .Some(delegate) = Cocoa.delegate(window) else { return false }
-    let .Some(cls) = Cocoa.allocate_from(Cocoa.class_of(delegate), c"MagpieWindowDelegate", 0) else { return false }
+    let .Some(cls) = Cocoa.allocate_from(Cocoa.class_of(delegate), c"TasteprintWindowDelegate", 0) else { return false }
     let _ = Cocoa.add_question(cls, Cocoa.selector(c"windowShouldClose:"), Cocoa.on_should_close(), c"B@:@")
     Cocoa.register(cls)
     let _ = Cocoa.set_class(delegate, cls)

@@ -4,7 +4,12 @@ const TOP: u64 = 12
 const NOTES: u64 = 40
 
 /// What `taste.md` starts as. A file that still says this counts as empty.
-pub const TASTE_TEMPLATE: str = r#"<!-- Describe your taste in your own words. Agents read this first, and it outranks what Magpie works out.
+pub const TASTE_TEMPLATE: str = r#"<!-- Describe your taste in your own words. Agents read this first, and it outranks what Tasteprint works out.
+     For example: "Quiet interfaces, one accent colour, motion under 250ms." -->
+"#
+
+/// The same from before 0.3.0, when the app was called Magpie.
+const OLD_TASTE_TEMPLATE: str = r#"<!-- Describe your taste in your own words. Agents read this first, and it outranks what Magpie works out.
      For example: "Quiet interfaces, one accent colour, motion under 250ms." -->
 "#
 
@@ -41,7 +46,7 @@ pub fn Library.profile(l: Library) -> Profile needs { sql.Db, std.sys.Fs } fails
     }
     let facets = l.facets(Filter {})?
     Profile {
-        own_words: if written == TASTE_TEMPLATE { "" } else { written.trim() }
+        own_words: if written == TASTE_TEMPLATE || written == OLD_TASTE_TEMPLATE { "" } else { written.trim() }
         items: items.len()
         kinds: facets.kinds
         tags: facets.tags

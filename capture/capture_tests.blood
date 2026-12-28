@@ -50,6 +50,6 @@ test "a damaged image says so" {
 }
 
 test "the reason is the child's last word, whatever the system wrote before it" {
-    assert reason("2026 WebKit[1]: noise\nmagpie: the site answered 403\n") == "the site answered 403"
+    assert reason("2026 WebKit[1]: noise\ntasteprint: the site answered 403\n") == "the site answered 403"
     assert reason("noise") == "the page crashed the web view"
 }

@@ -1,0 +1,150 @@
+namespace tasteprint
+
+/// The bar never changes its size.
+const BAR: ui.Size = ui.Size { w: 600.0, h: 56.0 }
+
+/// What the bar is about to save.
+pub struct Draft {
+    /// The link, once it is one. It is shown as its site.
+    link: str = ""
+    /// The note, or what may still become a link.
+    text: str = ""
+    /// PNG bytes, when an image is on the clipboard instead of a link.
+    picture: Vec<u8> = []
+    /// The day this link was saved before, or nothing.
+    before: str = ""
+    problem: str = ""
+    /// The picture of the bar is this one, or was taken away.
+    drawn: bool = false
+}
+
+/// There is something to save, so what is typed is the note.
+fn Draft.has_what(d: Draft) -> bool { !d.link.is_empty() || !d.picture.is_empty() }
+
+fn new_draft(s: App, link: str, note: str) -> Draft needs { sql.Db, std.sys.Clock } {
+    let old: Option<Option<library.Item>> = try s.shelf.saved(link)
+    let before = if old is .Some(found) && found is .Some(item) { when_saved(item).day } else { "" }
+    Draft { link: link.clone(), text: note.clone(), before }
+}
+
+/// The link in a text that was just pasted, and the rest as the note. Also a link that was typed, once there is a
+/// space behind it. `before` is what was there a moment ago.
+fn link_in(before: str, now: str) -> Option<(str, str)> {
+    let parts = [part.clone() for part in now.replace("\n", " ").replace("\t", " ").split(" ") if !part.is_empty()]
+    if parts.is_empty() { return .None }
+    // Typing one letter does not make a link.
+    let pasted = now.len() > before.len() + 1 || before.is_empty()
+    let at: Option<u64> = .None
+    for index in 0..parts.len() {
+        if at is .None && pasted && is_pasted_link("", parts[index]) { at = .Some(index) }
+    }
+    if at is .None && parts.len() == 1 && (now.ends_with(" ") || pasted) && is_link(parts[0]) { at = .Some(0) }
+    let .Some(index) = at else { return .None }
+    let link = parts.remove(index) ?? ""
+    .Some((link, std.text.join(parts, " ")))
+}
+
+fn is_link(text: str) -> bool { (try library.clean_link(text)) is .Ok(_) }
+
+/// A whole link that was not there before. Typing one gets to `://` before there is a site to go to.
+fn is_pasted_link(before: str, now: str) -> bool { !before.contains("://") && now.contains("://") && is_link(now) }
+
+/// The problem to show, or nothing.
+fn save_draft(l: library.Library, draft: Draft) -> str needs { sql.Db, std.sys.Clock, std.sys.Fs } {
+    try {
+        let _ = if draft.picture.is_empty() { l.add_link(draft.link, draft.text)? } else { l.add_image(draft.picture, draft.text)? }
+        ""
+    } catch {
+        library.Error.NotALink(_) => if draft.text.is_empty() { "Copy a link first" } else { "That is not a link" }
+        library.Error.NotAnImage => "That picture cannot be read"
+        _ => "It could not be saved. Is the disk full?"
+    }
+}
+
+fn bar_field() -> ui.Id { ui.key("bar").child("text") }
+
+const CHIP: f32 = 36.0
+const BAR_RADIUS: f32 = 16.0
+
+/// Lets the desktop show around the round corners of the bar. Without it `ui` puts a solid square behind the bar, and
+/// takes that away only for frost, so this asks for frost too faint to see. It is cut a little outside the bar's own
+/// corners, to leave their line whole.
+fn bar_corners(dark: bool) -> ui.GlassKnobs {
+    ui.GlassKnobs {
+        glass_opacity: 0.0, frost_opacity: 0.01, tint_alpha: 0.0, corner_radius: BAR_RADIUS - 2.0, tint_rgb: 0
+        style: .Regular, appearance: if dark { .Dark } else { .Light }
+    }
+}
+
+/// What is saved, what you like about it, and Return. It looks the same in every state.
+fn draw_bar(s: App, mut v: ui.View<Msg>) {
+    let l = look(s.dark)
+    let d = s.draft
+    let ground = v.style(ui.Style {
+        bg: .Some(l.raised), color: .Some(l.text), radius: BAR_RADIUS, border_w: 1.0, border: .Some(l.line_raised)
+        pad: ui.Insets { left: 10.0, top: 0.0, right: 16.0, bottom: 0.0 }
+    })
+    v.key(.Escape, ui.Mods {}, .Dismiss)
+    v.key(.Enter, ui.Mods { cmd: true }, .Save { show: true })
+    v.row("bar", ui.Box { h: .Fill, align: .Center, style: ground }) { mut v =>
+        if !d.link.is_empty() {
+            let chip = v.style(ui.Style { bg: .Some(l.selected), radius: 6.0, pad: ui.Insets.xy(12.0, 0.0) })
+            let site = library.site(d.link)
+            let shown = cut(mut v, site, sf(13.0, PLAIN), 180.0)
+            v.row("chip", ui.Box { w: .Hug, h: .Fixed(CHIP), align: .Center, style: chip }) { mut v => v.text("site", shown, words(mut v, 13.0, PLAIN, l.second)) }
+            v.spacer("gap", .Fixed(14.0), .Fixed(1.0))
+        } else if !d.picture.is_empty() {
+            framed(mut v, "picture", ui.Size { w: CHIP, h: CHIP }, 6.0, l.line_raised, l.selected) { mut v, fit =>
+                if s.draft_picture is .Some(p) && p.image is .Some(image) { cover(mut v, "cover", fit, image, p.shape) }
+            }
+            v.spacer("gap", .Fixed(14.0), .Fixed(1.0))
+        } else { v.spacer("gap", .Fixed(8.0), .Fixed(1.0)) }
+        // Bold only when it is your note, not a link or a question.
+        let yours = d.has_what() && !d.text.is_empty()
+        let style = v.style(ui.Style {
+            bg: .Some(l.raised), color: .Some(if d.text.is_empty() { l.third } else { l.text }), pad: ui.Insets.xy(0.0, 6.0), border_w: 0.0
+            font: sf(17.0, if yours { YOURS } else { PLAIN }), caret_ink: .Some(l.wing), focus_for: ui.Id.none()
+        })
+        let ask = if !d.has_what() { "Paste a link" } else if d.before.is_empty() { ASK } else { "Add to your note" }
+        // The thin space keeps the cursor off the first letter.
+        v.field("text", "\u{2009}$ask", d.text, ui.FieldSpec { h: .Fixed(36.0), style }) { move text => Msg.Draft { text } }
+        v.on_key(.Enter, ui.Mods {}, .Save { show: false })
+        if !d.link.is_empty() && d.text.is_empty() { v.on_key(.Backspace, ui.Mods {}, .Unchip) }
+        v.spacer("gap2", .Fixed(12.0), .Fixed(1.0))
+        draw_hint(d, l, mut v)
+    }
+}
+
+/// What Return does, or why it did nothing.
+priv fn draw_hint(d: Draft, l: Look, mut v: ui.View<Msg>) {
+    let quiet = words(mut v, 12.0, PLAIN, l.third)
+    if !d.problem.is_empty() { return v.text("problem", d.problem, words(mut v, 12.0, PLAIN, l.second)) }
+    v.row("hint", ui.Box { w: .Hug, h: .Fixed(20.0), gap: 6.0, align: .Center }) { mut v =>
+        if !d.before.is_empty() {
+            let day = if d.before == "Today" || d.before == "Yesterday" { std.text.ascii_lower_str(d.before) } else { d.before.clone() }
+            v.text("before", "Saved $day", quiet)
+            v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
+        }
+        let close = !d.has_what() && d.text.is_empty()
+        keycap(mut v, "key", if close { "esc" } else { "↩" }, l)
+        v.text("does", if close { "Close" } else if d.before.is_empty() { "Save" } else { "Add" }, quiet)
+    }
+}
+
+/// The copied picture, small, for the bar's own window.
+fn load_draft_picture(mut s: App, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
+    if s.draft.drawn { return }
+    s.draft.drawn = true
+    if s.draft_picture is .Some(old) && old.image is .Some(id) { let _ = r.with_window(.Panel) { mut w => w.release_image(id) } }
+    s.draft_picture = .None
+    if s.draft.picture.is_empty() { return }
+    let made = Picture { path: "", capture: 0, high: 2 * CHIP.to_u32(), image: .None }
+    let small: Option<image.Image> = try { smaller(image.decode(s.draft.picture, image.Caps {})?, 2 * CHIP.to_u32())? }
+    if small is .Some(p) {
+        made.shape = p.w.to_f32() / p.h.to_f32()
+        let _ = r.with_window(.Panel) { mut w => made.image = .Some(w.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64())) }
+    }
+    s.draft_picture = .Some(made)
+    r.invalidate(.Panel)
+    r.wake_now()
+}

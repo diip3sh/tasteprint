@@ -1,0 +1,271 @@
+namespace tasteprint
+
+// One save in the library: its picture, and what lies on it.
+
+/// What a card shows of a save. Worked out once, when the library is read.
+pub struct Front {
+    /// The picture, or nothing.
+    still: str = ""
+    /// Width for each unit of height, or 0 when only the picture knows.
+    shape: f32 = SCREEN
+    mark: Mark = .None
+    /// The image of its maker. In captures from before 0.2 it is only a part of the card of a post.
+    face: str = ""
+    cut: bool = false
+}
+
+/// The one thing a picture does not say about itself.
+@derive(Copy, Eq, Show)
+pub enum Mark {
+    None
+    /// How many pictures its maker put there.
+    Several(u64)
+    /// How long a film is, in seconds.
+    Film(f64)
+    Gif
+}
+
+const CORNER: f32 = 8.0
+/// Everything on a picture is this far from its edges, and as high as a button.
+const INSET: f32 = 12.0
+/// From the bottom of a card to words that stand above its button.
+const ABOVE_BUTTON: f32 = INSET + ROW + 8.0
+/// At the right of the words there is the arrow.
+const BESIDE_WORDS: f32 = INSET + ROW + INSET
+/// The dark ground under the words is even from here above them, and is gone this much higher.
+const GROUND_ABOVE: f32 = 10.0
+const GROUND_FADE: f32 = 56.0
+/// How much of the picture it takes. The words must be easy to read over other words.
+const GROUND: f32 = 0.92
+
+const SPEAK: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.12, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.15, bounce: 0.0 } }
+const FADE_OFF: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.3, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.3, bounce: 0.0 } }
+
+fn front_of(l: library.Library, item: library.Item) -> Front {
+    let all = things(l, item)
+    let media = item.evidence.media
+    let card = post_card(item.evidence)
+    let out = Front {}
+    if !item.evidence.face.is_empty() { out.face = l.file(item.id, item.evidence.face) } else if card is .Some(at) {
+        out.face = l.file(item.id, media[at].still)
+        out.cut = true
+    }
+    if all.is_empty() { return out }
+    out.still = all[0].still.clone()
+    out.shape = if media.is_empty() { 0.0 } else { all[0].shape }
+    // The stops of a page and the stills of a video are ours, and so is the card of a post.
+    let form = item.evidence.form
+    let several = if form == "post" || form == "canvas" || form == "image" { all.len() - (if card is .Some(_) { 1 } else { 0 }) } else { 1 }
+    out.mark = if several > 1 { .Several(several) } else if all[0].moving.is_empty() { .None } else if all[0].film { .Film(all[0].seconds) } else { .Gif }
+    out
+}
+
+/// The card that the capture draws of a post. It comes after the first picture, or alone.
+priv fn post_card(e: library.Evidence) -> Option<u64> {
+    if e.form != "post" { return .None }
+    for at in [1u64, 0] {
+        if at < e.media.len() && e.media[at].kind == "image" && e.media[at].file == e.media[at].still && e.media[at].width == 1280 && e.media[at].caption.is_empty() && e.media[at].frame_of.is_empty() { return .Some(at) }
+    }
+    .None
+}
+
+/// There is a picture to show, and it is not about to be replaced.
+priv fn is_bare(s: App, at: u64) -> bool { !settled(s.items[at]) || s.fronts[at].still.is_empty() }
+
+priv fn shape_at(s: App, at: u64) -> f32 {
+    let shape = s.fronts[at].shape
+    if shape == 0.0 {
+        shape = SCREEN
+        for p in s.pictures { if p.path == s.fronts[at].still && !(p.image is .None) { shape = p.shape } }
+    }
+    shape
+}
+
+/// How high a card is at this width: its picture in its own shape, within reason, or enough for its words.
+fn card_height(s: App, at: u64, w: f32) -> f32 {
+    if !is_bare(s, at) { return (w / std.num.clamp(shape_at(s, at), TALLEST, WIDEST)).round() }
+    let item = s.items[at]
+    let usual = (w / SCREEN).round()
+    let .Failed(why) = item.state else { return usual }
+    // The words are measured while drawing, and this must not depend on that. So it is a little too much.
+    let note = if item.note.is_empty() { 1 } else { about_lines(item.note, 15.0, w - 2.0 * INSET, 2) }
+    let (first, rest) = failure(why)
+    let reason = about_lines("$first $rest", 13.0, w - 2.0 * INSET, 5)
+    std.num.max(usual, INSET + 20.0 * note.to_f32() + 3.0 + 18.0 * reason.to_f32() + ABOVE_BUTTON)
+}
+
+priv fn about_lines(text: str, size: f32, width: f32, most: u64) -> u64 { std.num.clamp((text.len().to_f32() * size * 0.56 / width).ceil().to_u64(), 1, most) }
+
+fn draw_card(s: App, c: Cell, grown: f32, l: Look, mut v: ui.View<Msg>) {
+    let item = s.items[c.item]
+    let id = item.id
+    let chosen = s.at == id
+    let ring = v.style(ui.Style { radius: 12.0, border_w: 2.0, border: .Some(if chosen { l.wing } else { l.wing.with_alpha(0.0) }), pad: ui.Insets.all(RING) })
+    v.col_ix(id.to_u64(), ui.Box { w: .Fixed(c.w + 2.0 * RING), h: .Fixed(c.h + 2.0 * RING), style: ring }) { mut v =>
+        v.on_click(.Open { id, grow: true })
+        v.describe(if chosen { ui.SELECTED } else { 0 }, spoken(item, s.fronts[c.item].mark, waited(s, id)))
+        // Its picture is still on the way.
+        if grown > 0.0 && id == s.last { return v.spacer("picture", .Fixed(c.w), .Fixed(c.h)) }
+        let size = ui.Size { w: c.w, h: c.h }
+        v.stack("front", ui.Box { w: .Fixed(c.w), h: .Fixed(c.h) }) { mut v => if is_bare(s, c.item) { draw_bare(s, c.item, size, l, mut v) } else { draw_front(s, c.item, size, l, mut v) } }
+    }
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => if button is .Right || e.mods.ctrl { .Send(Msg.MenuFor { id, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
+        _ => .Pass
+    } }
+}
+
+/// A box at the edges of a card, for what stands there.
+@inline
+priv fn at_edges(mut v: ui.View<Msg>, key: str, size: ui.Size, right: bool, bottom: bool, body: |mut ui.View<Msg>| -> ()) {
+    let pad = ui.Insets.all(INSET)
+    v.col(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: if right { .End } else { .Start }, justify: if bottom { .End } else { .Start }, pad }) { mut v => body(mut v) }
+}
+
+priv fn draw_front(s: App, at: u64, size: ui.Size, l: Look, mut v: ui.View<Msg>) {
+    let item = s.items[at]
+    let front = s.fronts[at]
+    let shape = shape_at(s, at)
+    let shown = picture(s, item, front.still, pixels_for(shape, size.w - 2.0))
+    framed(mut v, "picture", size, CORNER, l.line, l.raised) { mut v, fit =>
+        if shown is .Some(p) && p.image is .Some(image) { cover(mut v, "cover", fit, image, p.shape) }
+        if s.film.plays_on(item.id) && s.film.frame() is .Some(frame) { cover(mut v, "film", fit, frame, shape) }
+        draw_dots(s, item, fit, fit.h, shown is .None, mut v)
+    }
+
+    // With a key the words are there at once, and with the pointer they fade.
+    let target: f32 = if speaks(s) == item.id { 1.0 } else { 0.0 }
+    let words_on = if s.by_keys || s.calm { target } else { v.spring("speaks", target, SPEAK) }
+    let link = item.source is .Link(_)
+    if words_on < 1.0 && face_of(s, at) is .Some(face) {
+        v.stack("maker", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style { opacity: 1.0 - words_on }) }) { mut v =>
+            v.decorative()
+            v.col("place", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(INSET - FACE_EDGE) }) { mut v => v.image("face", ui.Size { w: FACE_WIDE, h: FACE_WIDE }, face) }
+        }
+    }
+    if words_on > 0.0 {
+        // Not inside the frame: two soft edges on one another would let the picture shine through at the corners.
+        v.stack("words", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style { opacity: words_on, radius: CORNER, clip_children: true }) }) { mut v =>
+            v.decorative()
+            draw_words_on(caption(item, 0, s.whens[at].day, s.query), size, link, l, mut v)
+        }
+    }
+    draw_mark(s, front.mark, size, mut v)
+    if link { draw_out(s, item.id, size, mut v) }
+}
+
+/// The note and the heading, white on the picture. Three lines at most.
+priv fn draw_words_on(c: Caption, size: ui.Size, link: bool, l: Look, mut v: ui.View<Msg>) {
+    let wide = size.w - INSET - if link { BESIDE_WORDS } else { INSET }
+    let first = lines(mut v, c.first, sf(15.0, if c.yours { YOURS } else { PLAIN }), wide, 2)
+    let second: Vec<str> = if c.second.is_empty() { [] } else { lines(mut v, c.second, sf(13.0, PLAIN), wide, 3 - first.len()) }
+    let high = 20.0 * first.len().to_f32() + 18.0 * second.len().to_f32() + 1.0
+    let even = std.num.min(INSET + high + GROUND_ABOVE, size.h)
+    v.col("ground", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), justify: .End }) { mut v =>
+        darken(mut v, std.num.min(GROUND_FADE, size.h - even))
+        v.rect("even", ui.Box { h: .Fixed(even), style: v.style(ui.Style { bg: .Some(black(GROUND)) }) })
+    }
+    // The line around the card is the same with and without the words.
+    v.rect("line", ui.Box { h: .Fill, style: v.style(ui.Style { radius: CORNER, border_w: 1.0, border: .Some(l.line) }) })
+    at_edges(mut v, "said", size, false, true) { mut v =>
+        paragraph(mut v, "first", first, 20.0, words(mut v, 15.0, if c.yours { YOURS } else { PLAIN }, WHITE))
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        let quiet = WHITE.with_alpha(looks_like(0.82, WHITE, ui.Color.from_rgb(0x111111, 1.0)))
+        paragraph(mut v, "second", second, 18.0, words(mut v, 13.0, PLAIN, quiet))
+    }
+}
+
+/// From nothing to the ground under the words, softly at both ends. In pieces, as `fade` is.
+priv fn darken(mut v: ui.View<Msg>, long: f32) {
+    let pieces: u64 = 8
+    if long < 1.0 { return }
+    for at in 0..pieces {
+        let (a, b) = ((long * at.to_f32() / pieces.to_f32()).round(), (long * (at + 1).to_f32() / pieces.to_f32()).round())
+        let style = v.style(ui.Style { gradient: .Some(ui.Gradient { from: darker(a / long), to: darker(b / long), vertical: true }) })
+        v.rect("piece$at", ui.Box { h: .Fixed(b - a), style })
+    }
+}
+
+priv fn darker(t: f32) -> ui.Color { black(GROUND * t * t * (3.0 - 2.0 * t)) }
+
+/// The ground of what lies on a picture. The thin white edge keeps its shape on a black one.
+priv fn on_picture(mut v: ui.View<Msg>, pad: ui.Insets) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(black(0.6)), radius: ROW / 2.0, border_w: 1.0, border: .Some(WHITE.with_alpha(0.04)), pad })
+}
+
+priv fn draw_mark(s: App, mark: Mark, size: ui.Size, mut v: ui.View<Msg>) {
+    let (which, text): (Option<Icon>, str) = match mark {
+        .None => return
+        .Several(n) => (.Some(.Pictures), "$n")
+        .Film(seconds) => (.Some(.Film), minutes(seconds))
+        .Gif => (.None, "GIF")
+    }
+    at_edges(mut v, "mark", size, true, false) { mut v =>
+        v.decorative()
+        let pad = ui.Insets { left: if which is .None { 10.0 } else { 7.0 }, top: 0.0, right: 10.0, bottom: 0.0 }
+        v.row("ground", ui.Box { w: .Hug, h: .Fixed(ROW), gap: 4.0, align: .Center, style: on_picture(mut v, pad) }) { mut v =>
+            if which is .Some(one) { icon(s, mut v, one, false) }
+            v.text("text", text, words(mut v, 13.0, PLAIN, WHITE))
+        }
+    }
+}
+
+/// The way to where it comes from. Its disc is the button.
+priv fn draw_out(s: App, id: i64, size: ui.Size, mut v: ui.View<Msg>) {
+    at_edges(mut v, "out", size, true, true) { mut v =>
+        let over = v.is_hovered(v.scope_id().child("action"))
+        v.stack("action", ui.Box { w: .Fixed(ROW), h: .Fixed(ROW), style: v.style(ui.Style { pressed_opacity: .Some(0.8) }) }) { mut v =>
+            v.on_click(.Visit { id })
+            v.describe(0, "Open page")
+            // The disc is a box of its own, because what fades also glides when its place in its box changes.
+            let disc = v.style(ui.Style { bg: .Some(black(if over { 0.8 } else { 0.6 })), radius: ROW / 2.0, transition: if over { .Snap } else { .Curve(HOVER_OFF) } })
+            v.rect("disc", ui.Box { h: .Fill, style: disc })
+            icon(s, mut v, .Out, false)
+        }
+    }
+}
+
+/// A save without a picture: why there is none, on the card itself.
+priv fn draw_bare(s: App, at: u64, size: ui.Size, l: Look, mut v: ui.View<Msg>) {
+    let item = s.items[at]
+    let link = item.source is .Link(_)
+    let c = caption(item, waited(s, item.id), s.whens[at].day, s.query)
+    let failed = if item.state is .Failed(why) { why.clone() } else { "" }
+    let wide = size.w - INSET - if link && failed.is_empty() { BESIDE_WORDS } else { INSET }
+    let first = lines(mut v, c.first, sf(15.0, if c.yours { YOURS } else { PLAIN }), wide, 2)
+    let second: Vec<str> = if c.second.is_empty() || !failed.is_empty() { [] } else { lines(mut v, c.second, sf(13.0, PLAIN), wide, 3 - first.len()) }
+    framed(mut v, "picture", size, CORNER, l.line, l.raised) { mut v, fit =>
+        if !settled(item) { draw_dots(s, item, fit, fit.h - INSET - 20.0 * first.len().to_f32() - 18.0 * second.len().to_f32() - 14.0, true, mut v) }
+    }
+    v.col("said", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), justify: .End, pad: ui.Insets { left: INSET, top: 0.0, right: 0.0, bottom: if failed.is_empty() { INSET } else { ABOVE_BUTTON } } }) { mut v =>
+        v.decorative()
+        paragraph(mut v, "first", first, 20.0, words(mut v, 15.0, if c.yours { YOURS } else { PLAIN }, if c.yours { l.text } else { l.second }))
+        if failed.is_empty() {
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            paragraph(mut v, "second", second, 18.0, words(mut v, 13.0, PLAIN, l.third))
+        } else {
+            v.spacer("gap", .Fill, .Fixed(3.0))
+            let (what, why) = failure(failed)
+            two_tones(mut v, "why", what, why, wide, l)
+        }
+    }
+    if !failed.is_empty() { at_edges(mut v, "retry", size, false, true) { mut v => filled_button(mut v, "again", "Try again", ROW / 2.0, l, .Again { id: item.id }) } }
+    if link { draw_out(s, item.id, size, mut v) }
+}
+
+/// The dots of a save without a picture, down to `end`. When the picture arrives they fade off it, once.
+priv fn draw_dots(s: App, item: library.Item, fit: ui.Size, end: f32, missing: bool, mut v: ui.View<Msg>) {
+    let waiting = !settled(item)
+    if !waiting && !s.arrived.contains(item.id) { return }
+    let left = v.spring("dots", if waiting || missing { 1.0 } else { 0.0 }, FADE_OFF)
+    if left <= 0.0 { return }
+    let size = whole(fit)
+    let image: Option<ui.ImageId> = if waiting { dots_for(s, size, busy_for(s, item)) } else { .None }
+    // The newest ones stand in for a moment, before those of this second are there.
+    if image is .None { for d in s.dots { if d.size == size && d.dark == s.dark { image = .Some(d.image) } } }
+    let .Some(id) = image else { return }
+    // Cut between two rows, never through a dot.
+    let cell = DOT.to_f32()
+    let high = std.num.clamp((end / cell).floor() * cell, 0.0, fit.h)
+    v.stack("dots", ui.Box { w: .Fixed(fit.w), h: .Fixed(high), style: v.style(ui.Style { opacity: left, clip_children: true }) }) { mut v => v.image("image", fit, id) }
+}

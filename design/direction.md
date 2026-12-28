@@ -1,6 +1,6 @@
-# Magpie: the direction
+# Tasteprint: the direction
 
-One idea: **the things you saved are the only loud thing on screen.** Everything Magpie draws around them has to earn its place, and most of it is quiet.
+One idea: **the things you saved are the only loud thing on screen.** Everything Tasteprint draws around them has to earn its place, and most of it is quiet.
 
 It was shown first in [references.html](references.html), which opens with the screens. The mock-ups are drawn by [mock/magpie.html](mock/magpie.html) from the values below. The parts I was unsure of have been drawn in Blood, and those pictures are in [proof](proof).
 
@@ -16,9 +16,9 @@ Contents: [1 What Linear says](#1-what-linear-says-and-what-i-take-from-it) · [
 
 The left column is what they wrote. The right column is mine, not theirs.
 
-| Linear says | So Magpie |
+| Linear says | So Tasteprint |
 |---|---|
-| **"Don't compete for attention you haven't earned."** Not every element "should carry equal visual weight": what is central to the task stays in focus, and what helps you find your way should recede. Their sidebar became "a few notches dimmer". [A calmer interface for a product in motion, 2026](https://linear.app/now/behind-the-latest-design-refresh) | Saved pictures keep full colour and contrast. Magpie's own surfaces have almost no colour, and its text has three brightness levels, so I can say which level each word gets. |
+| **"Don't compete for attention you haven't earned."** Not every element "should carry equal visual weight": what is central to the task stays in focus, and what helps you find your way should recede. Their sidebar became "a few notches dimmer". [A calmer interface for a product in motion, 2026](https://linear.app/now/behind-the-latest-design-refresh) | Saved pictures keep full colour and contrast. Tasteprint's own surfaces have almost no colour, and its text has three brightness levels, so I can say which level each word gets. |
 | **"Structure should be felt not seen."** Their dividing lines had "quietly proliferated", so they softened and removed them. [Same post](https://linear.app/now/behind-the-latest-design-refresh) | No divider lines at all. Groups are made with space. The one line left is the 1 pt edge on a picture, because a white page on a white window would otherwise have no edge. |
 | They moved from a cool blue hue toward "a warmer gray that still feels crisp, but less saturated", and warn that too warm looks muddy. [Same post](https://linear.app/now/behind-the-latest-design-refresh) | Greys lean warm by one to seven steps out of 255. You notice it next to a pure grey, and not otherwise. |
 | A theme used to need 98 variables. Now it needs three: base colour, accent colour and contrast. [How we redesigned the Linear UI, 2024](https://linear.app/now/how-we-redesigned-the-linear-ui) | Twelve named colours per theme plus one tone for the dots, and nothing else may be used. |
@@ -34,7 +34,7 @@ The left column is what they wrote. The right column is mine, not theirs.
 
 **What is not taken.** No Linear logo, marks, illustrations, indigo accent, Inter typeface or sidebar layout.
 
-### Magpie's own character
+### Tasteprint's own character
 
 It comes from what you have already saved, and both parts have a job.
 
@@ -87,7 +87,7 @@ The capture dots use one more tone that is never used for text: `#3A3A37` dark, 
 
 **Lines are solid colours on purpose.** Blood mixes see-through colours in linear light, which is brighter than the way a browser does it. "White at 10%" came out as `#595959` when I drew it, more than twice as strong as meant.
 
-**Wing blue** comes from the wing in Magpie's own icon. It is allowed in three places: the ring round the save you have selected with the keyboard, the text caret, and the magpie's wing. It is never a button, link, badge or background.
+**Wing blue** comes from the wing in Tasteprint's own icon. It is allowed in three places: the ring round the save you have selected with the keyboard, the text caret, and the magpie's wing. It is never a button, link, badge or background.
 
 ### Contrast, calculated
 

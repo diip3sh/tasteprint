@@ -102,7 +102,7 @@ test "a shelf writes what the evidence names, the leading picture first" {
         assert evidence.media[1].width == PICTURE_WIDTH
         for media in evidence.media { assert !std.sys.Fs.read("/out/${media.file}")?.is_empty() }
         assert image.decode(std.sys.Fs.read("/out/shot-1.jpg")?, image.Caps {})?.w == SHOT_WIDTH
-        // The card that Magpie drew does not lend its white to the palette.
+        // The card that Tasteprint drew does not lend its white to the palette.
         assert ![swatch.hex.clone() for swatch in evidence.palette].contains("#fafafa")
     }
 }

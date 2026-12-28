@@ -1,6 +1,6 @@
 # The library as a gallery (built for 0.2.0)
 
-Modelled on [recent.design](https://recent.design), with filters on top, words only with the pointer or the keyboard, and saves that stay put. It uses the filled icons of the set. The mock-up that drew it holds the placing rules as code, as `magpie/grid.blood` does now.
+Modelled on [recent.design](https://recent.design), with filters on top, words only with the pointer or the keyboard, and saves that stay put. It uses the filled icons of the set. The mock-up that drew it holds the placing rules as code, as `tasteprint/grid.blood` does now.
 
 **The pictures are not in the repository.** They hold other people's sites and work, so links into `stills`, `proof` and `app`, to `references.html` and to the mock-ups in `mock` lead nowhere here. Every value and rule is in the text.
 
@@ -22,7 +22,7 @@ Modelled on [recent.design](https://recent.design), with filters on top, words o
 - There is no dark version.
 - All curves are cubic-bezier(0.2, 0, 0, 1).
 
-## Rules for Magpie
+## Rules for Tasteprint
 
 **Columns.** Edge 24, gaps 12 both ways, corner 8. As many as come nearest to 264 wide, at least 2. While there are few saves, fewer and larger: 2 columns up to four saves, 3 up to nine. Never wider than 560. ⌘+ and ⌘− take away or add one column, down to 180 wide. The choice is kept as a width, so a wider window gets more columns and not larger pictures.
 
@@ -49,4 +49,4 @@ VoiceOver reads for every card: note, heading, kind, film or number of pictures,
 
 **Not taken over:** Save, the sort menu, the magnifier pointer, all films at once, the shrinking on press (our picture already grows into the item), the white page (ours is `#F7F7F5` on every screen).
 
-**Outside `magpie/`:** `capture/` keeps the author's image of a post or the icon of a site as `face.png`, and `library/` names it in `Evidence.face`. Saves from before 0.2.0 have none. If their post was drawn as a card, the author is cut out of that.
+**Outside `tasteprint/`:** `capture/` keeps the author's image of a post or the icon of a site as `face.png`, and `library/` names it in `Evidence.face`. Saves from before 0.2.0 have none. If their post was drawn as a card, the author is cut out of that.

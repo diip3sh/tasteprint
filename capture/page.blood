@@ -26,7 +26,7 @@ priv fn render_in(view: View, url: str, out: str) -> library.Evidence needs { Pa
     let seen = if embed_of(url) is .Some(embed) { look_at_post(view, embed)? }
         else if place(url) is .Piece(known) { look_for_piece(view, known == "post", false)? }
         else { look(view, false)? }
-    // Short links and shared links lead somewhere else, which may be a place Magpie knows.
+    // Short links and shared links lead somewhere else, which may be a place Tasteprint knows.
     let landed = place(seen.link)
     if landed != place(url) && store(view, landed, seen.link, out)? is .Some(evidence) { return evidence.clone() }
     if is_wall(seen, url) { fail .Because("the site only shows that to people who sign in") }

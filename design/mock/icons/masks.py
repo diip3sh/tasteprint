@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns the SVG icons into icons.png, the one picture the app needs, and puts it into magpie/art.blood.
+"""Turns the SVG icons into icons.png, the one picture the app needs, and puts it into tasteprint/art.blood.
 
 usage: masks.py <chrome or chrome-headless-shell> <temporary folder>
 
@@ -18,7 +18,7 @@ ORDER = [("widget-5", 16), ("global", 16), ("album", 16), ("smartphone-2", 16), 
          ("round-arrow-right-up", 28), ("add-circle", 28), ("round-arrow-left", 28), ("menu-dots-circle", 28)]
 CELL = 28
 here = pathlib.Path(__file__).parent
-art = here.parents[2] / "magpie" / "art.blood"
+art = here.parents[2] / "tasteprint" / "art.blood"
 chrome, tmp = sys.argv[1], pathlib.Path(sys.argv[2])
 
 

@@ -67,7 +67,7 @@ const EMBEDS: [(str, str, str); 4] = [
     ("threads.net", "/*/post/", "embed")
 ]
 
-/// Sites whose terms or players keep their videos to themselves. Magpie stores their stills only.
+/// Sites whose terms or players keep their videos to themselves. Tasteprint stores their stills only.
 const STILLS_ONLY: [str; 8] = [
     "youtube.com", "vimeo.com", "instagram.com", "tiktok.com", "threads.com", "threads.net", "linkedin.com", "loom.com"
 ]

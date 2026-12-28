@@ -1,0 +1,250 @@
+namespace tasteprint
+
+const NOTICE: f32 = 28.0
+const PICTURES_TOP: f32 = 60.0
+/// Around each picture, where the ring of the chosen one is.
+const RING: f32 = 4.0
+
+fn library_id() -> ui.Id { ui.key("library") }
+fn grid_id() -> ui.Id { library_id().child("grid") }
+
+priv fn room_of(s: App) -> f32 { s.size.w - 2.0 * WINDOW_EDGE }
+priv fn columns_of(s: App) -> u64 { columns(room_of(s), s.total, s.wish) }
+
+/// Where every save on show stands, the newest first.
+fn cells_of(s: App) -> Vec<Cell> {
+    let count = columns_of(s)
+    let w = width_for(room_of(s), count)
+    let ids = [item.id for item in s.items]
+    let heights = [card_height(s, at, w) for at in 0..s.items.len()]
+    if s.columns.key == columns_key(s) { arrange(ids, heights, count, room_of(s), s.columns.of) }
+        else { arrange(ids, heights, count, room_of(s), std.Map.new<i64, u64>()) }
+}
+
+priv fn columns_key(s: App) -> str { "${columns_of(s)} ${s.only.kind} ${s.query}" }
+
+/// Nothing changes its column from now on, whatever arrives and however high it gets.
+priv fn keep_columns(mut s: App, cells: Vec<Cell>) {
+    let key = columns_key(s)
+    if s.columns.key != key { s.columns = Columns { key } }
+    for c in cells { let _ = s.columns.of.insert(s.items[c.item].id, c.col) }
+}
+
+/// The width for one column less, or more.
+fn wish_beside(s: App, by: i64) -> f32 {
+    let room = room_of(s)
+    let least = columns(room, s.total, .Some(room))
+    let most = columns(room, s.total, .Some(LEAST))
+    width_for(room, std.num.clamp(columns_of(s).to_i64() - by, least.to_i64(), std.num.max(most, least).to_i64()).to_u64())
+}
+
+/// Where the arrow keys lead. Up and down stay in the column. To the side they keep the height they started from, so
+/// that right and then left is back where it was.
+fn go(mut s: App, across_by: i64, down: i64) {
+    if s.items.is_empty() { return }
+    let cells = cells_of(s)
+    if place_in(s, s.at) is .Some(at) {
+        let from = cells[at]
+        let to = if down != 0 { above(cells, from, down) } else { across(cells, from, across_by, s.level ?? middle(from)) }
+        s.level = if down != 0 { .None } else { .Some(s.level ?? middle(from)) }
+        if to is .Some(c) { s.at = s.items[c.item].id }
+    } else {
+        s.at = first_in_sight(s)
+        s.level = .None
+    }
+    s.reveal = .Some(s.at)
+    s.by_keys = true
+}
+
+/// The newest save, or what stands at the top once that is out of sight.
+priv fn first_in_sight(s: App) -> i64 {
+    let first = s.items[0].id
+    if place_of(s, first) is .Some(r) && r.y + r.h > PICTURES_TOP { return first }
+    let best: Option<Place> = .None
+    for place in s.places {
+        if place.rect.y < PICTURES_TOP || place.rect.y > s.size.h { continue }
+        if best is .Some(b) && (b.rect.y < place.rect.y || (b.rect.y == place.rect.y && b.rect.x < place.rect.x)) { continue }
+        best = .Some(place)
+    }
+    if best is .Some(b) { b.id } else { first }
+}
+
+fn draw_library(s: App, mut v: ui.View<Msg>) {
+    let l = look(s.dark)
+    let page = v.style(ui.Style { bg: .Some(l.page), color: .Some(l.text) })
+    let grown = v.spring("grow${s.opening}", if s.open is .Some(_) { 1.0 } else { 0.0 }, GROW)
+    declare_keys(s, grown, mut v)
+    v.stack("library", ui.Box { h: .Fill, style: page }) { mut v =>
+        if s.open is .Some(item) { draw_page(s, item, grown, l, mut v) } else if s.total == 0 { draw_nothing_yet(s, l, mut v) } else { draw_shelf(s, grown, l, mut v) }
+        draw_growing(s, grown, l, mut v)
+        if !(s.menu is .None) { draw_menu(s, l, mut v) }
+    }
+}
+
+const GROW: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.24, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.24, bounce: 0.0 } }
+
+priv fn draw_shelf(s: App, grown: f32, l: Look, mut v: ui.View<Msg>) {
+    let notice = notice_of(s)
+    let lower = if notice is .Some(_) { NOTICE } else { 0.0 }
+    if s.items.is_empty() {
+        // When it could not be read, the notice says so.
+        if s.problem.is_empty() { draw_no_match(s, l, mut v) }
+    } else {
+        // The ring reaches into the gaps, so the gaps between the boxes are smaller.
+        let edge = WINDOW_EDGE - RING
+        v.scroll("grid", ui.Box { h: .Fill, pad: ui.Insets { left: edge, top: PICTURES_TOP + lower - RING, right: edge, bottom: edge } }) { mut v =>
+            let cells = cells_of(s)
+            v.row("columns", ui.Box { h: .Fixed(height_of(cells) + 2.0 * RING), gap: GAP - 2.0 * RING }) { mut v =>
+                for col in 0..columns_of(s) { draw_column(s, col, cells, PICTURES_TOP + lower - s.scrolled, grown, l, mut v) }
+            }
+        }
+    }
+    draw_top(s, l, mut v)
+    if notice is .Some((text, action)) {
+        v.col("notice", ui.Box { h: .Fill, pad: ui.Insets { left: WINDOW_EDGE, top: TOP_BAR, right: WINDOW_EDGE, bottom: 0.0 } }) { mut v =>
+            v.row("line", ui.Box { h: .Fixed(NOTICE), gap: 6.0, align: .Center }) { mut v =>
+                v.text("text", text, words(mut v, 13.0, PLAIN, l.second))
+                if action { text_action(mut v, "try", "Try again", l, .TryReader) }
+            }
+        }
+    }
+}
+
+/// Far outside the window only the room is kept. `top` is where the first picture stands in it.
+priv fn draw_column(s: App, col: u64, cells: Vec<Cell>, top: f32, grown: f32, l: Look, mut v: ui.View<Msg>) {
+    let room = room_of(s)
+    let step = (room + GAP) / columns_of(s).to_f32()
+    let wide = ((col + 1).to_f32() * step).round() - (col.to_f32() * step).round() - GAP + 2.0 * RING
+    v.col_at("column", col, ui.Box { w: .Fixed(wide) }) { mut v =>
+        let drawn: f32 = 0.0
+        for c in cells {
+            if c.col != col || top + c.y + c.h < -s.size.h || top + c.y > 2.0 * s.size.h { continue }
+            if c.y > drawn { v.spacer("before${c.item}", .Fill, .Fixed(c.y - drawn)) }
+            draw_card(s, c, grown, l, mut v)
+            drawn = c.y + c.h + 2.0 * RING
+        }
+    }
+}
+
+/// One line that says why something is missing, and whether it can be tried again. The shortcut comes first.
+fn notice_of(s: App) -> Option<(str, bool)> {
+    if s.shortcut_taken { return .Some(("Another app has ⌘⇧K. Quit it, or use + instead.", false)) }
+    if !s.problem.is_empty() { return .Some((s.problem.clone(), false)) }
+    if !s.away.is_empty() { return .Some(("New saves get no heading, kind or tags. ${s.away}", true)) }
+    .None
+}
+
+priv fn draw_no_match(s: App, l: Look, mut v: ui.View<Msg>) {
+    let place = if s.only.kind.is_empty() { "" } else { " in ${kind_filter(s.only.kind)}" }
+    let text = if s.query.is_empty() { "Nothing$place." } else { "Nothing$place for “${s.query}”." }
+    v.col("nothing", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
+        v.text("text", text, words(mut v, 15.0, PLAIN, l.second))
+        filled_button(mut v, "all", if s.only.kind.is_empty() { "Clear search" } else { "Look in all saves" }, ROW / 2.0, l, if s.only.kind.is_empty() { .ShowAll } else { .Show { kind: "" } })
+    }
+}
+
+/// The empty library: the bird, and how to save something.
+priv fn draw_nothing_yet(s: App, l: Look, mut v: ui.View<Msg>) {
+    v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 28.0 } }) { mut v =>
+        if s.art is .Some(art) { v.image("bird", BIRD, art.bird) } else { v.spacer("bird", .Fixed(BIRD.w), .Fixed(BIRD.h)) }
+        v.decorative()
+        v.spacer("gap", .Fill, .Fixed(28.0))
+        v.text_box("nothing", "Nothing saved yet", .Hug, .Fixed(20.0), words(mut v, 15.0, ACTIVE, l.text))
+        v.spacer("gap2", .Fill, .Fixed(8.0))
+        let plain = words(mut v, 13.0, PLAIN, l.second)
+        v.row("how", ui.Box { w: .Hug, h: .Fixed(20.0), gap: 4.0, align: .Center }) { mut v =>
+            v.text("copy", "Copy a link, press", plain)
+            for key in ["⌘", "⇧", "K"] { keycap(mut v, key, key, l) }
+            v.text("say", "and say what you like about it.", plain)
+        }
+    }
+    v.row("top", ui.Box { h: .Fixed(TOP_BAR), align: .Center, pad: ui.Insets { left: BESIDE_LIGHTS, top: 0.0, right: WINDOW_EDGE, bottom: 0.0 } }) { mut v =>
+        v.space()
+        draw_add(s, l, mut v)
+    }
+}
+
+/// Sees where everything was drawn, and scrolls to what should be in sight. True when it has to be drawn again.
+fn look_at_library(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool {
+    let .Some(ix) = r.find_slot(.Library) else { return false }
+    let slot = r.take_slot(ix)
+    let again = false
+    if move slot is .Some(lw) {
+        let (x, y) = (lw.session.scene.eph.pointer_x, lw.session.scene.eph.pointer_y)
+        if s.open is .Some(_) {
+            let kind_at = lw.session.scene.rect_of(kind_row_id())
+            // A menu that was opened with a key waits for its place.
+            again = s.kind_at is .None && s.menu is .Kinds && !(kind_at is .None)
+            s.kind_at = kind_at
+            // While the caret is between two blinks it is still where it was.
+            if lw.session.scene.rect_of(note_field().child("caret").child("line")) is .Some(at) { s.caret_at = .Some(at) }
+        } else if s.total > 0 { again = look_at_shelf(mut s, mut lw) }
+        if s.right_clicked {
+            s.right_clicked = false
+            if save_under(s, x, y) is .Some(id) {
+                open_menu_at(mut s, id, x, y)
+                again = true
+            }
+        }
+        s.pointer = ui.app.Point { x, y }
+        r.restore_slot(ix, move lw)
+    }
+    again
+}
+
+/// The save that the pointer is on: the open one anywhere around its picture, or a card.
+priv fn save_under(s: App, x: f32, y: f32) -> Option<i64> {
+    if x < 0.0 || y < TOP_BAR { return .None }
+    if s.open is .Some(item) { return if x < s.size.w - FACTS_ROOM { .Some(item.id) } else { .None } }
+    for place in s.places { if x >= place.rect.x && x < place.rect.x + place.rect.w && y >= place.rect.y && y < place.rect.y + place.rect.h { return .Some(place.id) } }
+    .None
+}
+
+priv fn look_at_shelf(mut s: App, mut lw: ui.app.WindowSlot<Win, Msg>) -> bool {
+    look_at_top(mut s, lw)
+    s.kind_at = .None
+    let again = false
+    let top = PICTURES_TOP + (if notice_of(s) is .Some(_) { NOTICE } else { 0.0 })
+    let cells = cells_of(s)
+    keep_columns(mut s, cells)
+    if s.reveal is .Some(id) {
+        let now = lw.session.scene.scroll_of(grid_id())
+        let by: f32 = 0.0
+        if id == 0 { by = -now } else if place_in(s, id) is .Some(at) {
+            let (from, to) = (top + cells[at].y - now - RING, top + cells[at].y + cells[at].h - now + RING)
+            if from < top - RING { by = from - top + RING } else if to > s.size.h - WINDOW_EDGE + RING { by = std.num.min(to - s.size.h + WINDOW_EDGE - RING, from - top + RING) }
+        }
+        if by != 0.0 {
+            let _ = lw.session.scene.eph.scroll_by(grid_id(), by, 10_000_000.0, lw.session.scene.now_ns)
+            lw.session.scene.pending = lw.session.scene.pending.join(ui.engine.FrameKind.Paint)
+            again = true
+        }
+        s.reveal = .None
+    }
+    let scrolled = lw.session.scene.scroll_of(grid_id())
+    // The columns are drawn a window further than what is in sight.
+    if (scrolled - s.scrolled).abs() > s.size.h / 3.0 {
+        s.scrolled = scrolled
+        again = true
+    }
+    let places: Vec<Place> = []
+    for c in cells {
+        let y = top + c.y - scrolled
+        if y + c.h > -s.size.h && y < 2.0 * s.size.h { places.push(Place { id: s.items[c.item].id, rect: ui.Rect { x: WINDOW_EDGE + c.x, y, w: c.w, h: c.h } }) }
+    }
+    if places.len() != s.places.len() { again = true }
+    s.places = places
+    see_pointer(mut s, lw.session.scene.eph.pointer is .Away, lw.session.scene.eph.pointer_x, lw.session.scene.eph.pointer_y) || again
+}
+
+/// Which card the pointer is on. After the arrow keys it counts only once it has moved. True when that changed.
+priv fn see_pointer(mut s: App, away: bool, x: f32, y: f32) -> bool {
+    let (keys, over) = (s.by_keys, s.over)
+    if s.pointer.x != x || s.pointer.y != y { s.by_keys = false }
+    // An open menu covers the library. The card it belongs to stays as it is.
+    s.over = if !(s.menu is .None) { s.menu_for } else if away { 0 } else { save_under(s, x, y) ?? 0 }
+    keys != s.by_keys || over != s.over
+}
+
+/// The one card that shows its words: under the pointer, or else the chosen one.
+fn speaks(s: App) -> i64 { if s.by_keys || s.over == 0 { s.at } else { s.over } }

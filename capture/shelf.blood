@@ -37,7 +37,7 @@ priv fn Shelf.next_file(mut s: Shelf, ending: str) -> str {
     name
 }
 
-/// Stores a picture. `ours` marks one that Magpie drew, whose colours say nothing about the work.
+/// Stores a picture. `ours` marks one that Tasteprint drew, whose colours say nothing about the work.
 pub fn Shelf.keep(mut s: Shelf, picture: image.Image, caption: str, ours: bool)
     needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
     let stored = within(flat(picture)?, PICTURE_WIDTH, PICTURE_HEIGHT)?
@@ -162,7 +162,7 @@ pub fn Shelf.promote(mut s: Shelf, to: u64) {
     }
 }
 
-/// Writes the shots, which are the stored pictures in the same order at the size older parts of Magpie expect, and
+/// Writes the shots, which are the stored pictures in the same order at the size older parts of Tasteprint expect, and
 /// adds everything the shelf knows to `evidence`.
 pub fn Shelf.close(s: Shelf, move evidence: library.Evidence) -> library.Evidence
     needs { std.sys.Fs } fails { Problem, image.Error, std.sys.IoError } {

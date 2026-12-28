@@ -9,7 +9,7 @@ const KEEP_POST: str = r##"(() => {
     if (String(url).includes("/tweet-result")) this.addEventListener("loadend", () => {
       const kept = document.createElement("script");
       kept.type = "application/json";
-      kept.id = "magpie-post";
+      kept.id = "tasteprint-post";
       kept.dataset.status = this.status;
       const body = this.responseType === "" || this.responseType === "text" ? this.responseText : JSON.stringify(this.response);
       kept.textContent = body || " ";
@@ -18,11 +18,11 @@ const KEEP_POST: str = r##"(() => {
     return open.call(this, method, url, ...rest);
   };
 })()"##
-const HAS_POST: str = "String(!!document.getElementById('magpie-post'))"
-const READ_POST: str = "document.getElementById('magpie-post')?.textContent ?? ''"
-const POST_STATUS: str = "document.getElementById('magpie-post')?.dataset.status ?? ''"
+const HAS_POST: str = "String(!!document.getElementById('tasteprint-post'))"
+const READ_POST: str = "document.getElementById('tasteprint-post')?.textContent ?? ''"
+const POST_STATUS: str = "document.getElementById('tasteprint-post')?.dataset.status ?? ''"
 
-/// The parts Magpie reads of the post that X gives its embed. X leaves out what does not apply.
+/// The parts Tasteprint reads of the post that X gives its embed. X leaves out what does not apply.
 @derive(std.Json, Default)
 priv struct Tweet {
     @std.Json(rename: "__typename") kind: str = ""

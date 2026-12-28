@@ -1,0 +1,98 @@
+namespace tasteprint
+
+// Where every save stands in the library. Columns of equal width, each picture in its own shape. `design/gallery.md` has
+// the reasons.
+
+/// Between two pictures, both ways.
+const GAP: f32 = 12.0
+/// How wide a picture should be, and can be. As many columns as come nearest to it.
+const WISH: f32 = 264.0
+const LEAST: f32 = 180.0
+const MOST: f32 = 560.0
+/// Width for each unit of height. Taller ones are cut from the top, wider ones from the middle.
+const TALLEST: f32 = 0.75
+const WIDEST: f32 = 2.0
+
+/// One save in the library: which one of `App.items`, in which column, and where. `y` counts from the first picture.
+@derive(Copy, Eq, Show)
+pub struct Cell { item: u64, col: u64, x: f32, y: f32, w: f32, h: f32 }
+
+/// The column each save is in. It holds as long as the same is shown in as many columns, which is what `key` says.
+pub struct Columns { key: str = "", of: std.Map<i64, u64> = std.Map.new<i64, u64>() }
+
+/// How many columns fit in `room`. With few saves there are fewer, and the pictures larger, until the user chooses a
+/// width with ⌘+ or ⌘−.
+fn columns(room: f32, total: i64, chosen: Option<f32>) -> u64 {
+    let at_least = ((room + GAP) / (MOST + GAP)).ceil()
+    let count = if chosen is .Some(width) { std.num.min(((room + GAP) / (width + GAP)).round(), most_columns(room)) } else {
+        let fits = std.num.max(((room + GAP) / (WISH + GAP)).round(), 2.0)
+        if total <= 4 { std.num.min(fits, 2.0) } else if total <= 9 { std.num.min(fits, 3.0) } else { fits }
+    }
+    std.num.max(std.num.max(count, at_least), 1.0).to_u64()
+}
+
+priv fn most_columns(room: f32) -> f32 { ((room + GAP) / (LEAST + GAP)).floor() }
+
+fn width_for(room: f32, count: u64) -> f32 { (room + GAP) / count.to_f32() - GAP }
+
+/// Puts pictures of these heights into columns, the newest first in `ids` and `heights`. It is built from the oldest
+/// up: each lies on top of the column that is the shortest then, the left one of equals. So a new save moves one
+/// column down, and nothing changes its column. What `known` has stays there, also when heights have changed since.
+fn arrange(ids: Vec<i64>, heights: Vec<f32>, count: u64, room: f32, known: std.Map<i64, u64>) -> Vec<Cell> {
+    let tops: Vec<f32> = [0.0f32 for _ in 0..count]
+    let cells: Vec<Cell> = []
+    for step in 0..ids.len() {
+        let item = ids.len() - 1 - step
+        let col: u64 = 0
+        for other in 1..count { if tops[other] < tops[col] - 0.5 { col = other } }
+        if known.lookup(ids[item]) is .Some(before) && before < count { col = before }
+        // Whole points, so that every edge is sharp. Widths differ by one at most.
+        let step_w = (room + GAP) / count.to_f32()
+        let x = (col.to_f32() * step_w).round()
+        let w = ((col + 1).to_f32() * step_w).round() - GAP - x
+        tops[col] += heights[item] + GAP
+        // How far its top is from the bottom, until every column has its height.
+        cells.push(Cell { item, col, x, y: tops[col], w, h: heights[item] })
+    }
+    let out: Vec<Cell> = []
+    for back in 0..cells.len() {
+        let c = cells[cells.len() - 1 - back]
+        out.push(Cell { y: tops[c.col] - c.y, ..c })
+    }
+    out
+}
+
+/// How high all of it is.
+fn height_of(cells: Vec<Cell>) -> f32 {
+    let most: f32 = 0.0
+    for c in cells { most = std.num.max(most, c.y + c.h) }
+    most
+}
+
+/// The cell above or below this one.
+fn above(cells: Vec<Cell>, from: Cell, down: i64) -> Option<Cell> {
+    let best: Option<Cell> = .None
+    for c in cells {
+        if c.col != from.col || (if down > 0 { c.y <= from.y } else { c.y >= from.y }) { continue }
+        if best is .Some(b) && (b.y - from.y).abs() <= (c.y - from.y).abs() { continue }
+        best = .Some(c)
+    }
+    best
+}
+
+/// The cell in the next column at this height, or the nearest one to it.
+fn across(cells: Vec<Cell>, from: Cell, right: i64, level: f32) -> Option<Cell> {
+    let best: Option<Cell> = .None
+    let least: f32 = 1_000_000.0
+    for c in cells {
+        if c.col.to_i64() != from.col.to_i64() + right { continue }
+        let far = std.num.max(std.num.max(c.y - level, level - c.y - c.h), 0.0)
+        if far < least {
+            least = far
+            best = .Some(c)
+        }
+    }
+    best
+}
+
+fn middle(c: Cell) -> f32 { c.y + c.h / 2.0 }

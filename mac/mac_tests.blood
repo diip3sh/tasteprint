@@ -6,30 +6,30 @@ test "a chosen menu item, a Dock click, a closing window and the right mouse but
         assert install() is .Some(_)
         let places: Vec<(i64, Choice)> = [(0, .Save), (1, .Library), (3, .Quit)]
         for (at, choice) in places {
-            let item = Cocoa.get(kept(), ns("magpie.menu.item")) ?? kept()
+            let item = Cocoa.get(kept(), ns("tasteprint.menu.item")) ?? kept()
             Trial.choose(Trial.menu(item), at)
             assert take() == .Some(choice)
         }
-        let target = Cocoa.get(kept(), ns("magpie.menu.target")) ?? kept()
+        let target = Cocoa.get(kept(), ns("tasteprint.menu.target")) ?? kept()
         Trial.reopen(target, target, target)
         assert take() == .Some(.Library)
 
         // Only the window with this title is asked, and it stays.
         let (window, other) = (Cocoa.make(Trial.window_class()), Cocoa.make(Trial.window_class()))
-        let .Some(answers) = Cocoa.allocate(Cocoa.object_class(), c"MagpieTrialDelegate", 0) else { return assert false }
+        let .Some(answers) = Cocoa.allocate(Cocoa.object_class(), c"TasteprintTrialDelegate", 0) else { return assert false }
         Cocoa.register(answers)
         for w in [window, other] { Trial.set_delegate(w, Cocoa.make_from(answers)) }
-        assert !hear_close("Magpie")
-        Trial.set_title(window, ns("Magpie"))
-        assert hear_close("Magpie")
+        assert !hear_close("Tasteprint")
+        Trial.set_title(window, ns("Tasteprint"))
+        assert hear_close("Tasteprint")
         assert !Trial.may_close(Cocoa.delegate(window) ?? target, window)
         assert take() == .Some(.Close)
         assert Cocoa.class_of(Cocoa.delegate(other) ?? target).raw == answers.raw
 
-        assert !hear_right_clicks(c"MagpieHasNoSuchView")
-        let .Some(cls) = Cocoa.allocate(Cocoa.object_class(), c"MagpieTrialView", 0) else { return assert false }
+        assert !hear_right_clicks(c"TasteprintHasNoSuchView")
+        let .Some(cls) = Cocoa.allocate(Cocoa.object_class(), c"TasteprintTrialView", 0) else { return assert false }
         Cocoa.register(cls)
-        assert hear_right_clicks(c"MagpieTrialView")
+        assert hear_right_clicks(c"TasteprintTrialView")
         Trial.right_click(Cocoa.make_from(cls), target)
         assert take() == .Some(.RightClick)
     }

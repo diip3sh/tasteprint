@@ -1,0 +1,119 @@
+namespace tasteprint
+
+// Buttons with an icon, and words that do something.
+
+fn icon(s: App, mut v: ui.View<Msg>, which: Icon, lit: bool) {
+    let side = icon_size(which)
+    if s.art is .Some(art) { v.image("icon", ui.Size { w: side, h: side }, art.icon(which, lit)) } else { v.spacer("icon", .Fixed(side), .Fixed(side)) }
+}
+
+/// A round button with only an icon. The disc of the icon is the button. `label` is for a screen reader.
+fn disc_button(s: App, mut v: ui.View<Msg>, key: str, label: str, which: Icon, on: bool, l: Look, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fixed(ROW), h: .Fixed(ROW) }) { mut v =>
+        let action = v.scope_id().child("action")
+        let ground = round(v.is_hovered(action) || on, l.disc, l.disc_over)
+        v.button_box("action", label, .Fill, .Fill, v.style(ui.Style { focus_for: action, ..ground }), move msg)
+        v.col("over", ui.Box { h: .Fill }) { mut v =>
+            v.decorative()
+            icon(s, mut v, which, true)
+        }
+    }
+}
+
+/// The surface of a round button without words of its own.
+priv fn round(over: bool, rest: ui.Color, stronger: ui.Color) -> ui.Style {
+    ui.Style {
+        bg: .Some(if over { stronger } else { rest }), radius: ROW / 2.0, font: sf(0.0, PLAIN), pad: ui.Insets.zero()
+        pressed_opacity: .Some(0.8), transition: if over { .Snap } else { .Curve(HOVER_OFF) }
+    }
+}
+
+// Inside a pill: from its left end to the icon, from the icon to the word, and from the word to its right end.
+const PILL_LEFT: f32 = 9.0
+const PILL_GAP: f32 = 6.0
+const PILL_RIGHT: f32 = 12.0
+/// An arrow at the right is as far from the end as from the top.
+const PILL_ARROW: f32 = 6.0
+
+/// What stands beside the word in a pill. A kind that was chosen under More takes the place of that word.
+@derive(Copy, Eq)
+enum Pill { Kind(Icon), More, UnderMore(Icon) }
+
+/// How wide a pill is around a word of this width.
+fn pill_width(word: f32, form: Pill) -> f32 {
+    (if form is .More { PILL_RIGHT } else { PILL_LEFT + ICON + PILL_GAP }) + word.ceil() + (if form is .Kind(_) { PILL_RIGHT } else { PILL_GAP + ICON + PILL_ARROW })
+}
+
+/// A filter. Only its colours say that it is chosen, so nothing moves when another one is.
+fn pill(s: App, mut v: ui.View<Msg>, key: str, label: str, form: Pill, on: bool, l: Look, move msg: Msg) {
+    let word = v.measure_text(label, sf(13.0, PLAIN)).ceil()
+    v.stack(key, ui.Box { w: .Fixed(pill_width(word, form)), h: .Fixed(ROW) }) { mut v =>
+        let action = v.scope_id().child("action")
+        let ground = round(v.is_hovered(action), l.pill, l.pill_over)
+        v.button_box("action", label, .Fill, .Fill, v.style(ui.Style { focus_for: action, ..ground }), move msg)
+        v.describe(if on { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "")
+        // A box of its own: a surface that fades out would lie under the word, which has the other colour at once.
+        if on { v.rect("on", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.text), radius: ROW / 2.0 }) }) }
+        v.row("over", ui.Box { h: .Fill, gap: PILL_GAP, align: .Center, pad: ui.Insets { left: if form is .More { PILL_RIGHT } else { PILL_LEFT }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            match form { .Kind(which) => icon(s, mut v, which, on), .UnderMore(which) => icon(s, mut v, which, on), .More => {} }
+            v.text_box("label", label, .Fixed(word), .Fixed(18.0), words(mut v, 13.0, PLAIN, if on { l.page } else { l.second }))
+            if !(form is .Kind(_)) { v.col("arrow", ui.Box { w: .Hug, h: .Hug }) { mut v => icon(s, mut v, .Down, on) } }
+        }
+    }
+}
+
+/// Open page: words and the arrow that leads out of the app. Both are one button.
+fn way_out(s: App, mut v: ui.View<Msg>, key: str, label: str, l: Look, move msg: Msg) {
+    let word = v.measure_text(label, sf(13.0, PLAIN)).ceil()
+    v.stack(key, ui.Box { w: .Fixed(PILL_RIGHT + word + 8.0 + ROW), h: .Fixed(ROW) }) { mut v =>
+        let action = v.scope_id().child("action")
+        let over = v.is_hovered(action)
+        let clear = ui.Style { bg: .Some(l.page.with_alpha(0.0)), radius: ROW / 2.0, font: sf(0.0, PLAIN), pad: ui.Insets.zero(), focus_for: action, pressed_opacity: .Some(0.8) }
+        v.button_box("action", label, .Fill, .Fill, v.style(clear), move msg)
+        v.row("over", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: PILL_RIGHT, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            v.text_box("label", label, .Fixed(word), .Fixed(18.0), words(mut v, 13.0, PLAIN, if over { l.text } else { l.second }))
+            v.col("disc", ui.Box { w: .Fixed(ROW), h: .Fixed(ROW), style: v.style(round(over, l.disc, l.disc_over)) }) { mut v => icon(s, mut v, .Page, true) }
+        }
+    }
+}
+
+/// Words in a sentence that can be pressed, such as Try again.
+fn text_action(mut v: ui.View<Msg>, key: str, label: str, l: Look, move msg: Msg) {
+    let over = v.is_hovered(v.scope_id().child(key))
+    let look = pressable(over, false, l, ui.Style { pad: ui.Insets.xy(10.0, 5.0), font: sf(13.0, PLAIN) })
+    v.button_box(key, label, .Fixed(v.measure_text(label, sf(13.0, PLAIN)).ceil() + 20.0), .Fixed(ROW), v.style(ui.Style { color: .Some(l.text), ..look }), move msg)
+}
+
+/// A sentence whose first part is in the colour of danger, over several lines.
+fn two_tones(mut v: ui.View<Msg>, key: str, first: str, rest: str, width: f32, l: Look) {
+    let font = sf(13.0, PLAIN)
+    let red = words(mut v, 13.0, PLAIN, l.danger)
+    let plain = words(mut v, 13.0, PLAIN, l.second)
+    let all = lines(mut v, "$first $rest".trim(), font, width, 5)
+    let left = first.len()
+    v.col(key, ui.Box {}) { mut v =>
+        for at in 0..all.len() {
+            let cut = std.num.min(left, all[at].len())
+            left = if left > cut + 1 { left - cut - 1 } else { 0 }
+            if cut == 0 { v.text_box("line$at", all[at], .Fill, .Fixed(18.0), plain) } else if cut == all[at].len() {
+                v.text_box("line$at", all[at], .Fill, .Fixed(18.0), red)
+            } else {
+                let head = all[at][0..cut].clone()
+                let wide = v.measure_text("$head ", font)
+                v.row("line$at", ui.Box { h: .Fixed(18.0) }) { mut v =>
+                    v.text_box("red", head, .Fixed(wide), .Fixed(18.0), red)
+                    v.text_box("rest", all[at][cut..].trim(), .Fill, .Fixed(18.0), plain)
+                }
+            }
+        }
+    }
+}
+
+/// Why a capture failed, as what went wrong and then the reason.
+fn failure(why: str) -> (str, str) {
+    let reason = why.trim()
+    let end = if reason.is_empty() || reason.ends_with(".") { "" } else { "." }
+    ("Couldn’t open this page.", "$reason$end")
+}

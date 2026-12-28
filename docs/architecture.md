@@ -1,6 +1,6 @@
-# Magpie architecture
+# Tasteprint architecture
 
-Magpie saves a link or image, captures what it looks like and how it is built, has the model on this Mac name and tag
+Tasteprint saves a link or image, captures what it looks like and how it is built, has the model on this Mac name and tag
 it, and gives that to an agent over MCP.
 It is written in [Blood](https://github.com/anomalyco/blood) 0.0.22, with no web frontend.
 
@@ -12,7 +12,7 @@ It is written in [Blood](https://github.com/anomalyco/blood) 0.0.22, with no web
 | Global shortcut and menu bar item | Need the main thread's run loop, so they live in the app process. |
 | WebKit (drawing pages) | Also needs a main thread and run loop. Pages can hang or crash it. |
 | `/usr/bin/fm` (the model in macOS 27) | Takes seconds, does one thing at a time, and may be missing or switched off. |
-| MCP client (Claude) | Starts its own `magpie mcp` process over stdio, whether or not the app is open. |
+| MCP client (Claude) | Starts its own `tasteprint mcp` process over stdio, whether or not the app is open. |
 | SQLite, pictures and videos | Read and written by all of the processes above. |
 
 ## The library is the shared thing
@@ -20,16 +20,16 @@ It is written in [Blood](https://github.com/anomalyco/blood) 0.0.22, with no web
 The other shape was an app that owns the library and serves it over a socket. Claude would lose the library whenever
 the app is closed, and every operation would exist three times: on the library, in the wire format and in the client.
 
-So the app, `magpie mcp` and the commands each open the same library, and SQLite does the locking. A new entry point,
-such as a Raycast extension, only has to run `magpie save <link>`.
+So the app, `tasteprint mcp` and the commands each open the same library, and SQLite does the locking. A new entry point,
+such as a Raycast extension, only has to run `tasteprint save <link>`.
 
 | Package | Job |
 | --- | --- |
 | `library` | Records, search, the queue and the taste profile. Knows nothing of windows or web pages. |
-| `capture` | A link or image in, files and `Evidence` out. Builds the helper `magpie-page`. |
+| `capture` | A link or image in, files and `Evidence` out. Builds the helper `tasteprint-page`. |
 | `reader` | A captured item in, a `Reading` out: heading, kind, tags, what to keep, what is wrong with the picture. |
 | `mac` | What `ui` does not have: menu bar item, Dock clicks, a window that closes, right clicks, clipboard text, dark mode, Reduce Motion, whether a window can be seen, whether the shortcut is free, and the frames of films and GIFs. |
-| `magpie` | The app, the commands and the MCP server. |
+| `tasteprint` | The app, the commands and the MCP server. |
 
 ## Who owns what
 
@@ -69,7 +69,7 @@ captures from before `media` have nothing else.
 ## Rules that follow
 
 - **Saving never waits for the network.** It adds a queued row and returns. Whoever queues an item calls
-  `start_worker()`, which starts a `magpie work` that outlives it and ends when nothing waits.
+  `start_worker()`, which starts a `tasteprint work` that outlives it and ends when nothing waits.
 - **Several workers can run at once.** Each item is claimed by one. Claims expire, so a crash cannot lose an item.
 - **A capture is all or nothing.** It writes into a scratch folder, and the files move into place when it succeeds.
 - **Each page is drawn in its own process**, which has 90 seconds. A page that hangs does not reach the app.
@@ -133,7 +133,7 @@ What `reader` does was found by trying it on about thirty pages and comparing th
 ## The shortcut
 
 macOS lets several apps register one shortcut and tells none of them. Only an app that asks for it exclusively keeps it
-from the others, and that is what `mac.can_have_command_shift` finds out, by asking for the same for a moment. Magpie
+from the others, and that is what `mac.can_have_command_shift` finds out, by asking for the same for a moment. Tasteprint
 does not take it exclusively itself. When another app shares it, both react.
 
 The shortcut belongs to the library window, and the bar has a window only while it is open. With two windows, even hidden
@@ -146,7 +146,7 @@ button, ⌘W and Close All. What `ui` still reports, as `Leave`, always means qu
 
 ## Tied to Blood 0.0.22
 
-- The `mcp` package is newer than the release, so `magpie/package.blood` pins a commit. Its stdio loop does not build
+- The `mcp` package is newer than the release, so `tasteprint/package.blood` pins a commit. Its stdio loop does not build
   on 0.0.22, so `server.blood` has its own.
 - Blood's full-text search has no `OR` and no ranking, so `library.blood` does both.
 - `ui` reports closing a window and quitting the app alike, so `mac.hear_close` hears of closing first.

@@ -1,0 +1,363 @@
+namespace tasteprint
+
+@derive(Copy, Eq)
+pub enum Win { Library, Panel }
+
+/// What can be done with one save, in the library and on its own page.
+@derive(Copy, Eq)
+pub enum Act { Note, Kind, Tags, Page, Copy, Files, Capture, Read, Delete }
+
+/// Something that opens over the window, and is closed by a click beside it.
+@derive(Copy, Eq)
+pub enum Menu { None, Filters, Save, Kinds }
+
+/// Where the cursor should go next. It can only go there once the field is on screen.
+@derive(Copy, Eq)
+pub enum Cursor { Stay, Nowhere, Search, Note, Tags, Bar }
+
+pub enum Msg {
+    /// Once a second: another process may have changed the library.
+    Tick
+    /// Something was chosen from the menu bar.
+    MenuBar
+    /// The global shortcut.
+    Summon
+    /// The app was asked to quit, from the Dock, its menu or while logging out.
+    Leave
+    /// The library window has another size, or came to the front, or left it.
+    Window { size: ui.Size, front: bool }
+    /// A field got the cursor or lost it. Letters are only keys while there is none.
+    Typing { on: bool }
+    /// The cursor goes where `App.cursor` says. Only a window's own message can move it.
+    Focus
+
+    Search { text: str }
+    Find
+    /// One kind, or everything for an empty name.
+    Show { kind: str }
+    /// All saves, without a filter or a search.
+    ShowAll
+    /// With the arrows, to the save above or below this one, or in the column beside it.
+    Go { across: i64, down: i64 }
+    /// From the search field to what it found.
+    First
+    Bigger { by: i64 }
+    /// With the mouse the picture grows from its place. With a key it is there at once.
+    Open { id: i64, grow: bool }
+    /// To where a save comes from, in the browser.
+    Visit { id: i64 }
+    OpenSelected
+    /// The save beside this one, while one is open.
+    Step { by: i64 }
+    Back { grow: bool }
+    /// One step back, whatever that is now.
+    Escape
+
+    /// With the right mouse button or Control, on one save.
+    MenuFor { id: i64, x: f32, y: f32 }
+    OpenMenu { menu: Menu, at: Option<i64>, fade: bool }
+    MenuAt { at: u64 }
+    MenuGo { by: i64 }
+    MenuChoose
+    CloseMenu
+    Do { act: Act }
+    SetKind { kind: str }
+
+    /// Another file of the open save.
+    File { at: u64 }
+    NextFile { by: i64 }
+    Play
+    Sound
+    /// To the key frame before or after.
+    KeyFrame { by: i64 }
+    /// To this part of the film, from 0 to 1. While the user holds it there, it does not play.
+    Seek { share: f32, held: bool }
+    /// A film needs a turn for every frame that the screen shows.
+    Clocked
+    /// The note is clicked at this byte, to change it.
+    Write { at: u64 }
+    Pen { act: PenAct }
+    Blink
+    TagsText { text: str }
+    /// Keeps what was typed, or puts back what was there.
+    Keep
+    MoreWords
+    CopyCode { code: str }
+    ReadAgain { id: i64 }
+    /// Try the model again after it was unavailable.
+    TryReader
+    Again { id: i64 }
+
+    /// Opens the bar with what was copied.
+    Paste
+    Draft { text: str }
+    /// The link goes back to being text, to change it.
+    Unchip
+    Save { show: bool }
+    Dismiss
+}
+
+/// Where a picture is on screen.
+@derive(Copy)
+pub struct Place { id: i64, rect: ui.Rect }
+
+/// A save without a picture that is being captured, and since when.
+@derive(Copy)
+pub struct Busy { id: i64, since: u64 }
+
+/// What the windows show. The library itself lives in the database, and `items` is what the search found there.
+pub struct App {
+    shelf: library.Library
+    revision: i64 = -1
+    /// How many saves there are, whatever is shown.
+    total: i64 = 0
+    items: Vec<library.Item> = []
+    /// When each of them was saved.
+    whens: Vec<When> = []
+    /// What the card of each of them shows.
+    fronts: Vec<Front> = []
+    query: str = ""
+    only: library.Filter = library.Filter {}
+    /// The kinds there are, in the order the filters have.
+    kinds: Vec<library.Count> = []
+    /// Why nothing can be read on this Mac, or nothing.
+    away: str = ""
+    /// Something that went wrong, in a sentence.
+    problem: str = ""
+    /// Another app has the shortcut to itself.
+    shortcut_taken: bool = false
+
+    dark: bool = true
+    /// Reduce Motion is on.
+    calm: bool = false
+    size: ui.Size = ui.Size { w: 1120.0, h: 760.0 }
+    front: bool = false
+    /// Seconds since the start.
+    ticks: u64 = 0
+    library_visible: bool = true
+    /// Nothing can be seen of the library window.
+    covered: bool = false
+    typing: bool = false
+    cursor: Cursor = .Stay
+
+    /// The save that was chosen with the keyboard, or 0.
+    at: i64 = 0
+    /// How wide a picture should be, once the user has chosen.
+    wish: Option<f32> = .None
+    /// The column of each save.
+    columns: Columns = Columns {}
+    /// The height that the arrows to the side keep.
+    level: Option<f32> = .None
+    /// The save under the pointer, or 0, and where the pointer was.
+    over: i64 = 0
+    pointer: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    /// The arrow keys were used last. What the pointer rests on does not count until it moves.
+    by_keys: bool = false
+    /// How far the library is scrolled.
+    scrolled: f32 = 0.0
+    /// It should show this save, or its top for 0.
+    reveal: Option<i64> = .None
+    places: Vec<Place> = []
+    busy: Vec<Busy> = []
+    /// The saves that got their picture while the window was open.
+    arrived: Vec<i64> = []
+
+    open: Option<library.Item> = .None
+    when: When = When {}
+    /// The save whose picture grows or shrinks, and from where.
+    last: i64 = 0
+    from: Option<ui.Rect> = .None
+    /// A new number starts a new spring, and a new spring starts where it should end.
+    opening: u64 = 0
+    /// Which of its files is on show.
+    file: u64 = 0
+    film: Film = Film {}
+    more_words: bool = false
+    /// The code that was just copied, and when.
+    copied: str = ""
+    copied_at: u64 = 0
+
+    menu: Menu = .None
+    menu_at: Option<u64> = .None
+    menu_fades: bool = false
+    /// The save the menu is about, when that is not the open one.
+    menu_for: i64 = 0
+    menu_spot: Option<(f32, f32)> = .None
+    /// The right mouse button went down. What is under the pointer is not known yet.
+    right_clicked: bool = false
+    shade: Option<Shade> = .None
+    /// Where the kind stands on the page, for the menu under it.
+    kind_at: Option<ui.Rect> = .None
+    /// The kinds that fit in the bar. The others are under More, and that is where More stands.
+    filters: Vec<str> = []
+    more_at: Option<ui.Rect> = .None
+    deleting: bool = false
+
+    editing: Editing = .Nothing
+    pen: Pen = Pen {}
+    /// Where the caret stands, for the windows of macOS that belong next to it, such as the one for Chinese.
+    caret_at: Option<ui.Rect> = .None
+    /// macOS puts letters together for us, such as an accent and what it is on.
+    composes: bool = false
+    tags: str = ""
+    /// For the clipboard, as soon as there is a window.
+    outgoing: str = ""
+
+    draft: Draft = Draft {}
+    draft_picture: Option<Picture> = .None
+    /// The bar should open. It first needs to know where.
+    wants_panel: bool = false
+    panel_visible: bool = false
+    panel_at: Option<ui.app.Point> = .None
+
+    art: Option<Art> = .None
+    pictures: Vec<Picture> = []
+    dots: Vec<Dots> = []
+}
+
+@derive(Copy, Eq)
+pub enum Editing { Nothing, Note, Tags }
+
+/// The most saves the window shows at once. Older ones are found by searching.
+const SHOWN: i64 = 400
+const SUMMON: u32 = 1
+/// The key that is K on most keyboards.
+const KEY_K: u32 = 40
+/// Seconds between looks for items that no worker took, such as after the model was unavailable.
+const LOOK_AGAIN: u64 = 600
+pub const TITLE: str = "Tasteprint"
+
+fn run_app(l: library.Library, library_visible: bool) -> u8
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, mac.Keys } {
+    let app = App { shelf: l.clone(), library_visible }
+    let r = ui.app.Runner.open<Win, Msg>()
+    see_mac(mut app)
+    defer r.close()
+    r.set_quit_policy(.Explicit)
+    // Finish what was waiting when the app last closed.
+    start_worker()
+    let menu: Option<i32> = .None
+    let started = false
+    let asked: u64 = 0
+    refresh(mut app)
+    while r.next(
+        mut app,
+        { s, mut sh => declare_windows(s, menu, mut sh) },
+        { window, s, mut v => if window is .Library { draw_library(s, mut v) } else { draw_bar(s, mut v) } },
+        { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) },
+    ) {
+        if !started {
+            started = true
+            menu = mac.install()
+            let _ = mac.hear_right_clicks(c"UiMetalView")
+            let _ = mac.hear_close(TITLE)
+            claim_shortcut(mut app, mut r)
+        }
+        // The other app may have quit.
+        if app.shortcut_taken && app.ticks != asked {
+            asked = app.ticks
+            claim_shortcut(mut app, mut r)
+        }
+        after_turn(mut app, mut r)
+    }
+    0
+}
+
+priv fn claim_shortcut(mut s: App, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, mac.Keys } {
+    let had = s.shortcut_taken
+    let _ = r.with_window(.Library) { mut w =>
+        let _ = w.unregister_hotkey(SUMMON)
+        let free = mac.can_have_command_shift(KEY_K)
+        // Registered all the same: it starts to work as soon as the other app lets go.
+        s.shortcut_taken = !(w.register_hotkey(SUMMON, KEY_K, ui.Mods { cmd: true, shift: true }) && free)
+    }
+    if s.shortcut_taken != had { redraw(mut r) }
+}
+
+fn redraw(mut r: ui.app.Runner<Win, Msg>) {
+    r.invalidate(.Library)
+    r.wake_now()
+}
+
+/// What a message cannot do itself, because it needs a window or has to see what was drawn.
+fn after_turn(mut s: App, mut r: ui.app.Runner<Win, Msg>)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    if look_at_library(mut s, mut r) { redraw(mut r) }
+    if s.wants_panel {
+        if r.is_open(.Panel) {
+            let _ = r.with_window(.Panel) { mut w =>
+                s.panel_at = place_of_bar(w)
+                let _ = w.set_glass(bar_corners(s.dark))
+            }
+            s.panel_visible = true
+            s.cursor = .Bar
+        }
+        // It has no window before the next turn.
+        s.wants_panel = !s.panel_visible && !r.has_open_error(.Panel)
+        r.wake_now()
+    } else if !(s.cursor is .Stay) {
+        let window: Win = if s.cursor is .Bar { .Panel } else { .Library }
+        let _ = r.send(mut s, window, .Focus) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+        r.wake_now()
+    }
+    if !s.outgoing.is_empty() {
+        let _ = r.with_window(.Library) { mut w => let _ = w.clipboard_write(s.outgoing) }
+        s.outgoing = ""
+    }
+    if s.editing is .Note || s.composes { compose(mut s, mut r) }
+    if r.is_open(.Panel) { load_draft_picture(mut s, mut r) } else { s.draft_picture = .None }
+    if run_film(mut s, mut r) { redraw(mut r) }
+    if load_shade(mut s, mut r) { redraw(mut r) }
+    if load_art(mut s, mut r) || load_dots(mut s, mut r) || load_picture(mut s, mut r) { redraw(mut r) }
+}
+
+/// What can change on this Mac while the app runs.
+fn see_mac(mut s: App) needs { mac.Cocoa } {
+    s.dark = mac.is_dark()
+    s.calm = mac.wants_less_motion()
+    s.covered = mac.is_covered(TITLE)
+}
+
+/// Centred on the screen the pointer is on, a little above its middle. AppKit counts from the bottom.
+priv fn place_of_bar(w: ui.Window) -> Option<ui.app.Point> needs { ui.WindowHost } {
+    let .Some(screen) = w.display_at_pointer() else { return .None }
+    let frame: [f32; 4] = screen.frame.to_array()
+    let (x, y, wide, high) = (frame[0], frame[1], frame[2], frame[3])
+    if wide <= 0.0 { return .None }
+    .Some(ui.app.Point { x: (x + (wide - BAR.w) / 2.0).round(), y: (y + high * 0.78 - BAR.h).round() })
+}
+
+fn declare_windows(s: App, menu: Option<i32>, mut sh: ui.app.Shell<Win, Msg>) {
+    let theme: ui.tokens.Theme = if s.dark { .Dark } else { .Light }
+    let motion: ui.MotionPref = if s.calm { .Reduced } else { .Full }
+    sh.window_with(.Library, TITLE, ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size.new(1120.0, 760.0)
+            min: .Some(ui.app.Size.new(720.0, 480.0))
+            // Its bar is as high as ours, so the window's own buttons stand in the middle of it.
+            toolbar: .Unified {}
+            close: .Ask
+            visible: s.library_visible
+        }
+        theme, motion
+        capacity: 4096
+    })
+    sh.on_close(.Leave)
+    sh.on_change { info => Msg.Window { size: ui.Size { w: info.w, h: info.h }, front: info.focused } }
+    // The bar has a window only while it is needed. With two of them `ui` wakes up sixty times a second, all day.
+    if s.wants_panel || s.panel_visible { declare_bar(s, theme, motion, mut sh) }
+    sh.every("tick", std.time.millis(1000), .Tick)
+    if s.editing is .Note { sh.every("blink", std.time.millis(530), .Blink) }
+    if menu is .Some(fd) { sh.fd(fd, .MenuBar) }
+}
+
+priv fn declare_bar(s: App, theme: ui.tokens.Theme, motion: ui.MotionPref, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window_with(.Panel, "Save to Tasteprint", ui.app.WindowSpec {
+        // It takes the keyboard but leaves the app in front where it is.
+        kind: .FloatingPanel {
+            size: ui.app.Size.new(BAR.w, BAR.h), origin: s.panel_at, focus: .NonActivating, close: .Ask, visible: s.panel_visible
+        }
+        theme, motion
+    })
+    sh.on_close(.Dismiss)
+}
