@@ -10,11 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/tasteprint.mp4">
+  <a href="https://cdn.jsdelivr.net/gh/diip3sh/tasteprint@main/docs/media/tasteprint.mp4">
     <img src="docs/media/tasteprint.webp" width="800" alt="A page is saved with the note 'love these dots', lands in a library of saved designs, and is used with two others for a new pricing page">
   </a>
   <br>
-  <sub><a href="docs/media/tasteprint.mp4">Watch with sound</a> (15 seconds). The pricing page was drawn for the video.</sub>
+  <sub><a href="https://cdn.jsdelivr.net/gh/diip3sh/tasteprint@main/docs/media/tasteprint.mp4">Watch with sound</a> (15 seconds). The pricing page was drawn for the video.</sub>
 </p>
 
 ## How it works
