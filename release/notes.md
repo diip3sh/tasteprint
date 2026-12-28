@@ -1,11 +1,16 @@
-**Magpie is now called Tasteprint**
-- Your saves, notes and tags stay as they are, in the folder they are in now.
-- Agents need the new name once. For Claude Code:
-  `claude mcp remove --scope user magpie`
-  `claude mcp add --scope user tasteprint -- /Applications/Tasteprint.app/Contents/MacOS/tasteprint mcp`
-- If you open the app at login, add Tasteprint in System Settings and remove Magpie.
+**A new icon**
+- Tasteprint has an icon of its own: a popsicle with a fingerprint in it and a bite out of it. It is in the menu bar and the empty library too.
+- The ring round the selected save and the text cursor are now popsicle red.
 
 Install: `brew install --cask @OWNER@/tap/tasteprint`
-Update from Magpie: `brew update && brew upgrade --cask`
+Update: `brew update && brew upgrade --cask tasteprint`
+
+Update from Magpie, as the app was called before 0.3.0:
+`brew update`
+`brew trust --cask @OWNER@/tap/tasteprint`
+`brew upgrade --cask tasteprint`
+Then give agents the new name once. For Claude Code:
+`claude mcp remove --scope user magpie`
+`claude mcp add --scope user tasteprint -- /Applications/Tasteprint.app/Contents/MacOS/tasteprint mcp`
 
 Tasteprint is not notarised by Apple. The install removes the download mark so that it opens.

@@ -14,7 +14,7 @@ pub struct Look {
     text: ui.Color
     second: ui.Color
     third: ui.Color
-    wing: ui.Color
+    candy: ui.Color
     danger: ui.Color
     /// Behind a filter and the search field, and the same with the pointer on it.
     pill: ui.Color
@@ -29,14 +29,14 @@ fn look(dark: bool) -> Look {
         Look {
             dark, page: rgb(0x111110), raised: rgb(0x1B1B1A), hover: rgb(0x232321), selected: rgb(0x2B2B29)
             line: rgb(0x292928), line_raised: rgb(0x323231), line_strong: rgb(0x545453)
-            text: rgb(TEXT_DARK), second: rgb(0xA8A6A1), third: rgb(0x8B8984), wing: rgb(WING_DARK), danger: rgb(0xEF8A76)
+            text: rgb(TEXT_DARK), second: rgb(0xA8A6A1), third: rgb(0x8B8984), candy: rgb(CANDY_DARK), danger: rgb(0xEF8A76)
             pill: rgb(0x232321), pill_over: rgb(0x2B2B29), disc: rgb(0x30302F), disc_over: rgb(0x3D3D3C)
         }
     } else {
         Look {
             dark, page: rgb(0xF7F7F5), raised: rgb(0xFFFFFF), hover: rgb(0xEEEEEB), selected: rgb(0xE6E6E2)
             line: rgb(0xDEDEDD), line_raised: rgb(0xE6E6E6), line_strong: rgb(0xADADAC)
-            text: rgb(TEXT_LIGHT), second: rgb(0x5C5A55), third: rgb(0x6B6964), wing: rgb(WING_LIGHT), danger: rgb(0xB23A24)
+            text: rgb(TEXT_LIGHT), second: rgb(0x5C5A55), third: rgb(0x6B6964), candy: rgb(CANDY_LIGHT), danger: rgb(0xB23A24)
             pill: rgb(0xEBEBE8), pill_over: rgb(0xE2E2DE), disc: rgb(0xD8D8D6), disc_over: rgb(0xCBCBC9)
         }
     }
@@ -45,8 +45,8 @@ fn look(dark: bool) -> Look {
 // The ones that are also used to draw pictures.
 const TEXT_DARK: u32 = 0xEEEDEA
 const TEXT_LIGHT: u32 = 0x1B1A18
-const WING_DARK: u32 = 0x6FA8F5
-const WING_LIGHT: u32 = 0x1D5FC2
+const CANDY_DARK: u32 = 0xFF5F6B
+const CANDY_LIGHT: u32 = 0xDB1F4C
 
 priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 

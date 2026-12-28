@@ -103,7 +103,7 @@ fn draw_bar(s: App, mut v: ui.View<Msg>) {
         let yours = d.has_what() && !d.text.is_empty()
         let style = v.style(ui.Style {
             bg: .Some(l.raised), color: .Some(if d.text.is_empty() { l.third } else { l.text }), pad: ui.Insets.xy(0.0, 6.0), border_w: 0.0
-            font: sf(17.0, if yours { YOURS } else { PLAIN }), caret_ink: .Some(l.wing), focus_for: ui.Id.none()
+            font: sf(17.0, if yours { YOURS } else { PLAIN }), caret_ink: .Some(l.candy), focus_for: ui.Id.none()
         })
         let ask = if !d.has_what() { "Paste a link" } else if d.before.is_empty() { ASK } else { "Add to your note" }
         // The thin space keeps the cursor off the first letter.

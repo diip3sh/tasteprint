@@ -28,7 +28,7 @@ read it again.
 
 Closing the window keeps Tasteprint running, so ⇧⌘K still works. ⌘Q quits.
 
-If another app has ⇧⌘K to itself, the library window says so. The bird in the menu bar always opens the bar.
+If another app has ⇧⌘K to itself, the library window says so. The popsicle in the menu bar always opens the bar.
 
 ## Keys
 

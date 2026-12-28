@@ -172,7 +172,7 @@ fn smaller(move full: image.Image, high: u32) -> image.Image fails { image.Error
     image.resample(full, std.num.max(width, 1), high, .Bilinear)?
 }
 
-/// The icons and the bird, in the colours of the theme.
+/// The icons and the popsicle, in the colours of the theme.
 fn load_art(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost } {
     if s.art is .Some(art) && art.dark == s.dark { return false }
     let done = false

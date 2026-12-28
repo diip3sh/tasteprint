@@ -143,10 +143,10 @@ priv fn draw_no_match(s: App, l: Look, mut v: ui.View<Msg>) {
     }
 }
 
-/// The empty library: the bird, and how to save something.
+/// The empty library: the popsicle, and how to save something.
 priv fn draw_nothing_yet(s: App, l: Look, mut v: ui.View<Msg>) {
     v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 28.0 } }) { mut v =>
-        if s.art is .Some(art) { v.image("bird", BIRD, art.bird) } else { v.spacer("bird", .Fixed(BIRD.w), .Fixed(BIRD.h)) }
+        if s.art is .Some(art) { v.image("popsicle", POPSICLE, art.popsicle) } else { v.spacer("popsicle", .Fixed(POPSICLE.w), .Fixed(POPSICLE.h)) }
         v.decorative()
         v.spacer("gap", .Fill, .Fixed(28.0))
         v.text_box("nothing", "Nothing saved yet", .Hug, .Fixed(20.0), words(mut v, 15.0, ACTIVE, l.text))

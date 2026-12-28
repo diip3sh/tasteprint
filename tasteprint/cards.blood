@@ -100,7 +100,7 @@ fn draw_card(s: App, c: Cell, grown: f32, l: Look, mut v: ui.View<Msg>) {
     let item = s.items[c.item]
     let id = item.id
     let chosen = s.at == id
-    let ring = v.style(ui.Style { radius: 12.0, border_w: 2.0, border: .Some(if chosen { l.wing } else { l.wing.with_alpha(0.0) }), pad: ui.Insets.all(RING) })
+    let ring = v.style(ui.Style { radius: 12.0, border_w: 2.0, border: .Some(if chosen { l.candy } else { l.candy.with_alpha(0.0) }), pad: ui.Insets.all(RING) })
     v.col_ix(id.to_u64(), ui.Box { w: .Fixed(c.w + 2.0 * RING), h: .Fixed(c.h + 2.0 * RING), style: ring }) { mut v =>
         v.on_click(.Open { id, grow: true })
         v.describe(if chosen { ui.SELECTED } else { 0 }, spoken(item, s.fronts[c.item].mark, waited(s, id)))

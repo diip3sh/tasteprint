@@ -362,7 +362,7 @@ priv fn draw_tags(s: App, item: library.Item, l: Look, mut v: ui.View<Msg>) {
     let tags = std.text.join(item.all_tags(), ", ")
     if s.editing is .Tags {
         prop(mut v, "tags", "Tags", 24.0, l) { mut v =>
-            let style = v.style(ui.Style { font: sf(13.0, PLAIN), color: .Some(l.text), pad: ui.Insets.xy(0.0, 3.0), bg: .Some(l.page), border_w: 0.0, caret_ink: .Some(l.wing), focus_for: ui.Id.none() })
+            let style = v.style(ui.Style { font: sf(13.0, PLAIN), color: .Some(l.text), pad: ui.Insets.xy(0.0, 3.0), bg: .Some(l.page), border_w: 0.0, caret_ink: .Some(l.candy), focus_for: ui.Id.none() })
             v.field("field", "Words with commas between them", s.tags, ui.FieldSpec { h: .Fixed(24.0), style }) { move text => Msg.TagsText { text } }
             v.on_input { move e => match e.kind { .Focus => .Send(Msg.Typing { on: true }), .Blur => .Send(Msg.Typing { on: false }), _ => .Pass } }
             v.on_key(.Escape, ui.Mods {}, .Escape)

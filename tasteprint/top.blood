@@ -105,7 +105,7 @@ priv fn draw_search(s: App, wide: f32, l: Look, mut v: ui.View<Msg>) {
     v.row("find", ui.Box { w: .Fixed(wide), h: .Fixed(ROW), align: .Center, style: shell }) { mut v =>
         let style = v.style(ui.Style {
             font: sf(13.0, PLAIN), color: .Some(if s.query.is_empty() { l.third } else { l.text }), pad: ui.Insets.xy(0.0, 5.0)
-            bg: .Some(l.pill), border_w: 0.0, caret_ink: .Some(l.wing), focus_for: library_id().child("top").child("find")
+            bg: .Some(l.pill), border_w: 0.0, caret_ink: .Some(l.candy), focus_for: library_id().child("top").child("find")
         })
         v.field("search", ask, s.query, ui.FieldSpec { h: .Fixed(ROW), style }) { move text => Msg.Search { text } }
         v.on_input { move e => match e.kind { .Focus => .Send(Msg.Typing { on: true }), .Blur => .Send(Msg.Typing { on: false }), _ => .Pass } }

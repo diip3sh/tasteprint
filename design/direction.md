@@ -39,7 +39,7 @@ The left column is what they wrote. The right column is mine, not theirs.
 It comes from what you have already saved, and both parts have a job.
 
 1. **Bold means you wrote it.** Your note is the only semibold text in the app. Whatever a page, the app or the model wrote is regular and dimmer. You can tell your words from the rest without a label.
-2. **Dither means not finished yet.** Dots appear while a page is being captured, and give way to the picture. The empty library has a magpie made of the same dots. They appear nowhere else.
+2. **Dither means not finished yet.** Dots appear while a page is being captured, and give way to the picture. The empty library has a popsicle made of the same dots. They appear nowhere else.
 
 ---
 
@@ -52,7 +52,7 @@ It comes from what you have already saved, and both parts have a job.
 | **Library** | The pictures. Made by size (most of the window) and by being the only colour. | On the picture you point at or chose with a key: your note, white and the only heavy weight, at 15 pt. | Makers, arrows and marks on the pictures, all 28 high and in the corners. Filters, search and +, in the dimmer text level on barely raised surfaces. Only the filter in use is filled. |
 | **One item** | One picture, 756 pt wide of 1120, however many files there are. | Your note, 22 pt semibold, the only bright text in the column. | The strip with the other files, 48 pt high. Heading, kind, site, date, tags, colours, type, corners and motion. All regular, at the second or third text level, 15 pt down to 12. The colour strip is the exception, because colour is the fact it states. |
 | **⌘⇧K bar** | The note you are typing, 17 pt semibold, with the blue caret. | The site being saved, in a grey chip. This is a check, not a question. | "↩ Save", third text level. |
-| **Empty** | The dotted magpie, the only thing with colour. | "Nothing saved yet", 15 pt medium. | How to save: one sentence with three keycaps. |
+| **Empty** | The dotted popsicle, the only thing with colour. | "Nothing saved yet", 15 pt medium. | How to save: one sentence with three keycaps. |
 | **Capturing** | Nothing new. Your finished pictures stay first. | Your note, already in its final place. | The dots, about 1.5 to 1 against their card, and "Capturing, 34 s". |
 | **Failed** | Nothing new. | "Couldn't open this page." in the danger colour. Only these words are coloured, never the card. | The reason, then a Try again button. |
 
@@ -80,14 +80,14 @@ Test for any later change: blur the screenshot until you cannot read it. If some
 | text | `#EEEDEA` | `#1B1A18` | Your note, the ground of the active filter, menu rows, the words on a button |
 | second | `#A8A6A1` | `#5C5A55` | Headings, facts, filters that are not active, icons |
 | third | `#8B8984` | `#6B6964` | Labels, hints, the quiet second line in the library, the ring in the strip |
-| wing | `#6FA8F5` | `#1D5FC2` | See below |
+| candy | `#FF5F6B` | `#DB1F4C` | See below |
 | danger | `#EF8A76` | `#B23A24` | The first words of a failure, nothing else |
 
 The capture dots use one more tone that is never used for text: `#3A3A37` dark, `#CDCBC4` light.
 
 **Lines are solid colours on purpose.** Blood mixes see-through colours in linear light, which is brighter than the way a browser does it. "White at 10%" came out as `#595959` when I drew it, more than twice as strong as meant.
 
-**Wing blue** comes from the wing in Tasteprint's own icon. It is allowed in three places: the ring round the save you have selected with the keyboard, the text caret, and the magpie's wing. It is never a button, link, badge or background.
+**Candy red** is the popsicle of the icon. It is allowed in three places: the popsicle of the empty library, the ring round the save you have selected with the keyboard, and the text caret. It is never a button, link, badge or background, and never words: red words are a failure, in danger.
 
 ### Contrast, calculated
 
@@ -98,7 +98,7 @@ WCAG ratios. Body text needs 4.5. A ring or an icon needs 3.
 | text | 16.1 | 14.7 | 13.5 | 12.1 |
 | second | 7.8 | 7.1 | 6.5 | 5.8 |
 | third | 5.4 | 4.9 | 4.5 | **4.1, not allowed** |
-| wing | 7.7 | 7.1 | 6.4 | 5.8 |
+| candy | 6.4 | 5.8 | 5.3 | 4.8 |
 | danger | 7.7 | 7.0 | 6.4 | 5.8 |
 
 | Light | on page | on raised | on hover | on selected |
@@ -106,7 +106,7 @@ WCAG ratios. Body text needs 4.5. A ring or an icon needs 3.
 | text | 16.2 | 17.4 | 15.0 | 13.9 |
 | second | 6.4 | 6.9 | 5.9 | 5.5 |
 | third | 5.1 | 5.5 | 4.7 | **4.4, not allowed** |
-| wing | 5.6 | 6.1 | 5.2 | 4.8 |
+| candy | 4.5 | 4.9 | 4.2 | 3.9 |
 | danger | 5.6 | 6.0 | 5.1 | 4.8 |
 
 So there is one rule to remember: **third-level text never sits on the selected surface.** The chip, the active filter and the highlighted menu row use text or second.
@@ -175,7 +175,7 @@ From [icons.d2studio.dev](https://icons.d2studio.dev/icons?style=bold-duotone), 
 | Filter | Narrow by what a save is | A pill, 28 high, with its icon, SF 13. See [Filters](#filters) | Rest: second on the pill surface. Hover: one step stronger. Active: page colour on the text colour, the same weight. Focus: toolkit ring |
 | Search | Find by note, heading, tag, site, font or colour | 224 × 28, down to 176 in a narrow window, round ends. Placeholder counts what is in view: "Search 3 saves", or "Search 9 in Articles" | Typing: text level, "2 of 3" at the right end. Esc clears |
 | + | For the mouse. The keyboard way is ⌘⇧K | 28 round, disc | Hover: one step stronger. Pressed: 80% opacity |
-| Picture | The reason the app exists | Whole, in columns of equal width, the newest on top. Taller than 3 : 4 is cut from the top, wider than 2 : 1 from the middle. See [gallery.md](gallery.md) | Hover: its words, and a film plays. Selected: its words, and a 2 pt wing ring with a 2 pt gap |
+| Picture | The reason the app exists | Whole, in columns of equal width, the newest on top. Taller than 3 : 4 is cut from the top, wider than 2 : 1 from the middle. See [gallery.md](gallery.md) | Hover: its words, and a film plays. Selected: its words, and a 2 pt candy ring with a 2 pt gap |
 | Note and heading | Why you saved it, then what it is | White at the bottom left, over the picture darkened to 92% | Only on the one picture you point at or chose with a key. In over 120 ms, out over 150, with a key at once |
 | Maker | Whose it is, before you read anything | 28 round, bottom left, 12 from the edges | Gives way to the words. Nothing if there is no image |
 | Arrow | Straight to the page | 28 round, bottom right, black at 60% | Hover: one step darker |
@@ -309,7 +309,7 @@ None of these is in the danger colour. Nothing you saved is lost.
 | Capturing | The dots thicken from the top, one step a second, reaching the end at the 70 s limit |
 | Failed | No dots. The reason in a sentence and **Try again** at the bottom left |
 
-The dots are one 4 × 4 ordered pattern of 4 pt squares (3 pt for the magpie). The lines under them are in [The words on a picture](#the-words-on-a-picture).
+The dots are one 4 × 4 ordered pattern of 4 pt squares (3 pt for the popsicle). The lines under them are in [The words on a picture](#the-words-on-a-picture).
 
 ### Left out, and why
 

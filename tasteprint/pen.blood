@@ -199,7 +199,7 @@ fn draw_note(s: App, note: str, l: Look, width: f32, mut v: ui.View<Msg>) {
         }
         if writing && !s.pen.hidden {
             let (row, x) = point_of(lines, caret)
-            let ink = v.style(ui.Style { bg: .Some(l.wing), radius: 1.0 })
+            let ink = v.style(ui.Style { bg: .Some(l.candy), radius: 1.0 })
             v.col("caret", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: row.to_f32() * line_h + 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fixed(line_h - 2.0), style: ink })
             }

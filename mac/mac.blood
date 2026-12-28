@@ -46,8 +46,8 @@ pub extern service Cocoa {
     @objc("setImage:") fn set_image(button: Obj, image: Obj)
     @objc("setMenu:") fn set_menu(item: Obj, menu: Obj)
     @objc_class("NSImage") fn image_class() -> objc.ObjcClass
-    @objc("imageWithSystemSymbolName:accessibilityDescription:")
-    fn symbol(cls: objc.ObjcClass, name: Obj, description: Obj) -> Option<Obj>
+    @objc("imageNamed:") fn image_named(cls: objc.ObjcClass, name: Obj) -> Option<Obj>
+    @objc("setAccessibilityDescription:") fn describe_image(image: Obj, words: Obj)
 
     @objc_class("NSMenu") fn menu_class() -> objc.ObjcClass
     @objc("addItem:") fn add(menu: Obj, item: Obj)
@@ -191,7 +191,11 @@ pub fn install() -> Option<i32> needs { Cocoa } {
     // -1 is NSVariableStatusItemLength.
     let item = Cocoa.status_item(Cocoa.system_bar(Cocoa.bar_class()), -1.0)
     if Cocoa.button(item) is .Some(button) {
-        if Cocoa.symbol(Cocoa.image_class(), ns("bird"), ns("Tasteprint")) is .Some(bird) { Cocoa.set_image(button, bird) }
+        // From the app's resources. The end of its name lets the menu bar choose the colour.
+        if Cocoa.image_named(Cocoa.image_class(), ns("MenuTemplate")) is .Some(popsicle) {
+            Cocoa.describe_image(popsicle, ns("Tasteprint"))
+            Cocoa.set_image(button, popsicle)
+        }
     }
     let menu = Cocoa.make(Cocoa.menu_class())
     let save = entry("Save to Tasteprint…", "s", "k", action, target)

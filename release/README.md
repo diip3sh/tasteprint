@@ -40,6 +40,15 @@ brew update && brew upgrade --cask tasteprint
 brew uninstall --cask tasteprint
 ```
 
+If you still have Magpie, as the app was called before, update with these instead. Homebrew asks you to trust an app that has a
+new name:
+
+```sh
+brew update
+brew trust --cask @OWNER@/tap/tasteprint
+brew upgrade --cask tasteprint
+```
+
 An update closes Tasteprint. If it does not come back by itself, open it again. Updating or removing Tasteprint keeps your saves.
 
 ## Credits
