@@ -53,3 +53,8 @@ test "the reason is the child's last word, whatever the system wrote before it" 
     assert reason("2026 WebKit[1]: noise\ntasteprint: the site answered 403\n") == "the site answered 403"
     assert reason("noise") == "the page crashed the web view"
 }
+
+test "a page cannot send the web view to another app" {
+    for scheme in ["http", "https", "HTTPS", "about", "blob", "data"] { assert stays_in_page(scheme) }
+    for scheme in ["", "someapp", "ssh", "applescript", "shortcuts", "mailto", "facetime", "smb", "file", "javascript"] { assert !stays_in_page(scheme) }
+}

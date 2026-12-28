@@ -73,6 +73,8 @@ captures from before `media` have nothing else.
 - **Several workers can run at once.** Each item is claimed by one. Claims expire, so a crash cannot lose an item.
 - **A capture is all or nothing.** It writes into a scratch folder, and the files move into place when it succeeds.
 - **Each page is drawn in its own process**, which has 90 seconds. A page that hangs does not reach the app.
+- **A page cannot start other apps.** WebKit would have macOS open any address it cannot show, such as `someapp://`, without
+  asking. `on_action` in `web.blood` only lets a page go to addresses that WebKit shows itself.
 - **The page has a window far off every screen.** WebKit pauses animations on pages it thinks nobody sees. One private
   WebKit call turns that off, and the capture works without it if macOS ever drops the call.
 - **Reading comes after capturing and never holds it up.** The same worker does both, and captures first. An item without

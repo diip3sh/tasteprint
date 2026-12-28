@@ -121,6 +121,10 @@ priv extern service Web {
     fn frame(generator: Obj, move at: Moment, actual: Option<Obj>, error: Option<Obj>) -> Option<Obj>
     @objc("initWithCGImage:") fn init_bitmap(bitmap: Obj, frame: Obj) -> Option<Obj>
 
+    @objc("request") fn asked(action: Obj) -> Obj
+    @objc("URL") fn address(request: Obj) -> Option<Obj>
+    @objc("scheme") fn scheme(url: Obj) -> Option<Obj>
+    @objc("shouldPerformDownload") fn is_download(action: Obj) -> bool
     @objc("isForMainFrame") fn is_for_main_frame(answer: Obj) -> bool
     @objc("canShowMIMEType") fn can_show(answer: Obj) -> bool
     @objc("response") fn response(answer: Obj) -> Obj
@@ -183,12 +187,40 @@ priv const RESULT: str = "tasteprint.result"
 priv const ERROR: str = "tasteprint.error"
 
 priv extern service Callbacks {
+    @c_symbol("tasteprint_on_action")
+    fn on_action() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj, Obj) -> ()>
     @c_symbol("tasteprint_on_response")
     fn on_response() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj, Obj) -> ()>
     @c_symbol("tasteprint_on_finished")
     fn on_finished() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Option<Obj>) -> ()>
     @c_symbol("tasteprint_on_failed")
     fn on_failed() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Option<Obj>, Obj) -> ()>
+}
+
+/// `webView:decidePolicyForNavigationAction:decisionHandler:`
+///
+/// Without an answer here, WebKit has macOS open every address it cannot show itself. A page could then start any app,
+/// with whatever it likes to tell that app, and nobody would have clicked anything.
+@c_fn("tasteprint_on_action")
+pub fn on_action(this: Obj, cmd: objc.ObjcSel, view: Obj, action: Obj, decide: Obj) {
+    provide { Web } {
+        let scheme = if Web.address(Web.asked(action)) is .Some(url) && Web.scheme(url) is .Some(name) { text_of(name) } else { "" }
+        // A capture has no use for a download, and the page that offers it is what was saved.
+        reply(decide, stays_in_page(scheme) && !Web.is_download(action))
+    }
+}
+
+/// Is this an address that WebKit shows itself? `about`, `blob` and `data` are what pages make their own frames of, and
+/// `about` is also what a page of Tasteprint's own making has.
+priv fn stays_in_page(scheme: str) -> bool {
+    match std.text.ascii_lower_str(scheme) { "http" | "https" | "about" | "blob" | "data" => true, _ => false }
+}
+
+/// Tells WebKit yes or no. Blood cannot call a block it was given, so Foundation does.
+priv fn reply(decide: Obj, yes: bool) needs { Web } {
+    let call = Web.invocation(Web.invocation_class(), Web.signature(Web.signature_class(), c"v@?q"))
+    Web.set_argument(call, [if yes { 1 } else { 0 }], 1)
+    Web.invoke(call, decide)
 }
 
 /// `webView:decidePolicyForNavigationResponse:decisionHandler:`
@@ -201,10 +233,7 @@ pub fn on_response(this: Obj, cmd: objc.ObjcSel, view: Obj, answer: Obj, decide:
             if Web.is_a(response, Web.http_class()) { put(STATUS, Web.number(Web.number_class(), Web.status(response))) }
             if !showable { put(PROBLEM, ns("that link is a download, not a page")) }
         }
-        // Blood cannot call a block it was given, so Foundation does.
-        let call = Web.invocation(Web.invocation_class(), Web.signature(Web.signature_class(), c"v@?q"))
-        Web.set_argument(call, [if showable { 1 } else { 0 }], 1)
-        Web.invoke(call, decide)
+        reply(decide, showable)
     }
 }
 
@@ -228,7 +257,7 @@ priv extern service Classes {
     fn allocate(parent: objc.ObjcClass, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
     fn register(cls: Obj) = "objc_registerClassPair"
     fn selector(name: std.ffi.CStr) -> objc.ObjcSel = "sel_registerName"
-    fn add_response(cls: Obj, name: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_decision(cls: Obj, name: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Obj, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
     fn add_finished(cls: Obj, name: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Option<Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
     fn add_failed(cls: Obj, name: objc.ObjcSel, f: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj, Option<Obj>, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
 }
@@ -236,7 +265,8 @@ priv extern service Classes {
 /// An object that leaves the answers of a navigation in the inbox. `None` if this process already made one.
 priv fn navigation_delegate() -> Option<Obj> needs { Web, Callbacks, Classes } {
     let .Some(cls) = Classes.allocate(Web.object_class(), c"TasteprintNavigation", 0) else { return .None }
-    let _ = Classes.add_response(cls, Classes.selector(c"webView:decidePolicyForNavigationResponse:decisionHandler:"), Callbacks.on_response(), c"v@:@@@?")
+    let _ = Classes.add_decision(cls, Classes.selector(c"webView:decidePolicyForNavigationAction:decisionHandler:"), Callbacks.on_action(), c"v@:@@@?")
+    let _ = Classes.add_decision(cls, Classes.selector(c"webView:decidePolicyForNavigationResponse:decisionHandler:"), Callbacks.on_response(), c"v@:@@@?")
     let _ = Classes.add_finished(cls, Classes.selector(c"webView:didFinishNavigation:"), Callbacks.on_finished(), c"v@:@@")
     let _ = Classes.add_failed(cls, Classes.selector(c"webView:didFailProvisionalNavigation:withError:"), Callbacks.on_failed(), c"v@:@@@")
     Classes.register(cls)

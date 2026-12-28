@@ -99,7 +99,7 @@ priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
             .with_annotations(reads.clone())
         mcp.Tool.new("get_item", "Everything known about one reference: its pictures (a still and key frames for a video) and the paths of all its files, palette, fonts, type sizes, radii, shadows, motion timings, keyframes, CSS variables and the page's text.", mcp.Schema.parse(r#"{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}"#)?)
             .with_annotations(reads)
-        mcp.Tool.new("save_link", "Saves a web page to the user's library. Only when the user asks for it. The page is captured in the background.", mcp.Schema.parse(r#"{"type":"object","properties":{"url":{"type":"string"},"note":{"type":"string","description":"Why the user likes it, in their words. Leave it out if they did not say."}},"required":["url"]}"#)?)
+        mcp.Tool.new("save_link", "Saves a web page to the user's library. Only when the user asks for it. The page is captured in the background. If it is already saved, its note stays as it is.", mcp.Schema.parse(r#"{"type":"object","properties":{"url":{"type":"string"},"note":{"type":"string","description":"Why the user likes it, in their words. Leave it out if they did not say."}},"required":["url"]}"#)?)
         mcp.Tool.new("annotate_item", "Records what you saw in an item, so later searches find it. Replaces earlier tags and description, and never changes the user's note.", mcp.Schema.parse(r#"{"type":"object","properties":{"id":{"type":"integer"},"tags":{"type":"array","items":{"type":"string"},"description":"Up to ten: style, layout, notable components, mood, motion. Use the tags get_taste_profile lists where they fit"},"description":{"type":"string","description":"Two or three sentences on what makes the design work"}},"required":["id","tags","description"]}"#)?)
     ])?
 }
@@ -162,11 +162,12 @@ priv fn answer(l: library.Library, call: mcp.Tool.Call) -> mcp.Tool.Result
             "get_item" => detail(l, l.get(call.decode<ItemArgs>()?.id)?)
             "save_link" => {
                 let args = call.decode<SaveArgs>()?
-                let added = l.add_link(args.url, args.note)?
+                let added = l.add_new_link(args.url, args.note)?
                 start_worker()
                 mcp.Tool.Result.text(match added {
                     .New(id) => "Saved as item $id. It is captured in the background, usually within 20 seconds. A little later it also has a heading, a kind and tags."
-                    .Existing(id) => "It was already saved, as item $id."
+                    .Existing(id) => if args.note.trim().is_empty() { "It was already saved, as item $id." }
+                        else { "It was already saved, as item $id. Its note was not changed, because only the user can do that." }
                 })
             }
             "annotate_item" => {

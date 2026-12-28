@@ -250,7 +250,20 @@ pub fn Library.taste_path(l: Library) -> str { "${l.root}/taste.md" }
 priv fn Library.original(l: Library, id: i64) -> str { "${l.item_dir(id)}/original" }
 
 /// Queues a link and returns at once. The capture happens later, in `run_next`.
+/// This is for the user: a link they saved before gets the new note as well.
 pub fn Library.add_link(l: Library, pasted: str, note: str) -> Added
+    needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
+    let added = l.add_new_link(pasted, note)?
+    let why = note.trim()
+    if added is .Existing(id) && !why.is_empty() {
+        let old = l.get(id)?.note
+        if !old.contains(why) { l.set_note(id, if old.is_empty() { why } else { "$old\n$why" })? }
+    }
+    added
+}
+
+/// The same for an agent, which may not touch what the user wrote: a link that was saved before stays as it is.
+pub fn Library.add_new_link(l: Library, pasted: str, note: str) -> Added
     needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
     let url = clean_link(pasted)?
     let why = note.trim()
@@ -261,12 +274,7 @@ pub fn Library.add_link(l: Library, pasted: str, note: str) -> Added
         reindex(l, row.id)?
         return .New(row.id)
     }
-    let id = sql"SELECT id FROM items WHERE url = $url".scalar<i64>()?
-    let old = l.get(id)?.note
-    if !why.is_empty() && !old.contains(why) {
-        l.set_note(id, if old.is_empty() { why } else { "$old\n$why" })?
-    }
-    .Existing(id)
+    .Existing(sql"SELECT id FROM items WHERE url = $url".scalar<i64>()?)
 }
 
 @derive(sql.Row, Copy)

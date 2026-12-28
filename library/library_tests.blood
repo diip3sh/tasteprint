@@ -47,6 +47,20 @@ test "the same page is saved once and keeps both notes" {
     }
 }
 
+test "an agent that saves a link again leaves the note alone" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let noted = shelf().add_link("https://example.com/a", "mine")?.id()
+        let bare = shelf().add_link("https://example.com/b", "")?.id()
+        assert shelf().add_new_link("https://example.com/a?utm_source=x", "from the agent")? == .Existing(noted)
+        assert shelf().add_new_link("https://example.com/b", "from the agent")? == .Existing(bare)
+        assert shelf().get(noted)?.note == "mine"
+        assert shelf().get(bare)?.note == ""
+        let fresh = shelf().add_new_link("https://example.com/c", " in their words ")?
+        assert fresh is .New(_)
+        assert shelf().get(fresh.id())?.note == "in their words"
+    }
+}
+
 test "only web links are accepted" {
     for bad in ["", "hello", "file:///etc/passwd", "javascript:alert(1)", "two words.com"] {
         assert (try clean_link(bad)) is .Err(_)
