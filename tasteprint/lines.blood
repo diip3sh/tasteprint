@@ -40,7 +40,7 @@ priv fn cut_short(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> 
     start_of(text, low)
 }
 
-priv fn start_of(text: str, bytes: u64) -> str { "${text[0..text.floor_char_boundary(bytes)].trim()}…" }
+fn start_of(text: str, bytes: u64) -> str { "${text[0..text.floor_char_boundary(bytes)].trim()}…" }
 
 /// No letter of SF is wider than its size, so most short words need no measuring.
 priv fn fits(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> bool {

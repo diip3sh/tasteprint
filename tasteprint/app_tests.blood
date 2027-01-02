@@ -497,9 +497,12 @@ priv fn menu_with_mouse(shelf: library.Library)
     let _ = r.with_window(.Library) { mut w => let _ = w.post_event(ui.engine.EV_UP, 8, (first.rect.x + 9.0).to_i32() * 16, (first.rect.y + 9.0).to_i32() * 16) }
     turn(mut r, mut s)
     assert s.menu is .Save && s.menu_for == first.id && opened(s) == 0
-    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    // One of its rows copies the name of this save, for an agent.
+    assert [row.label.clone() for row in menu_rows(s)].contains("Copy for Claude")
+    let _ = r.send(mut s, .Library, .Do { act: .CopyName }) { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds) }
+    assert s.menu is .None && s.outgoing.starts_with("Tasteprint save ${first.id} (“")
     turn(mut r, mut s)
-    assert s.menu is .None
+    assert s.outgoing.is_empty()
 
     // The right button, which only `mac` hears of.
     assert mac.hear_right_clicks(c"UiMetalView")
@@ -573,7 +576,7 @@ test "a film and a GIF play on the page, and on a card while the pointer rests t
 
 priv fn play(shelf: library.Library)
     needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
-    let s = App { shelf: shelf.clone() }
+    let s = App { shelf: shelf.clone(), rest: 0 }
     refresh(mut s)
     let r = open_test()
     defer r.close()

@@ -27,6 +27,7 @@ priv fn save_keys(mut v: ui.View<Msg>) {
     let acts: Vec<(u8, Act)> = [('e', .Note), ('c', .Kind), ('t', .Tags), ('o', .Page), ('f', .Files), ('r', .Capture)]
     for (ch, act) in acts { letter(mut v, ch, .Do { act }) }
     v.key(.Char { ch: 'c' }, COMMAND, .Do { act: .Copy })
+    v.key(.Char { ch: 'c' }, ui.Mods { cmd: true, shift: true }, .Do { act: .CopyName })
     v.key(.Backspace, COMMAND, .Do { act: .Delete })
     v.key(.Char { ch: 'k' }, COMMAND, .OpenMenu { menu: .Save, at: .Some(0), fade: false })
 }

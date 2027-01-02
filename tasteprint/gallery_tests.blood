@@ -368,7 +368,7 @@ priv fn render_narrow(shelf: library.Library, name: str, dark: bool)
 /// The app with this library, once everything that is in sight is there.
 priv fn begin(shelf: library.Library, dark: bool, mut r: ui.app.Runner<Win, Msg>) -> App
     needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
-    let s = App { shelf: shelf.clone(), dark }
+    let s = App { shelf: shelf.clone(), dark, rest: 0 }
     refresh(mut s)
     settle(mut r, mut s)
     s
@@ -475,7 +475,7 @@ priv fn render_unfinished(shelf: library.Library, name: str, dark: bool)
     needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
     let r = open_test()
     defer r.close()
-    let s = App { shelf: shelf.clone(), dark, ticks: 100 }
+    let s = App { shelf: shelf.clone(), dark, ticks: 100, rest: 0 }
     refresh(mut s)
     for busy in mut s.busy { busy.since = 66 }
     settle(mut r, mut s)
@@ -596,7 +596,7 @@ priv fn render_empty(shelf: library.Library, name: str, dark: bool)
 
 priv fn render_all(shelf: library.Library, name: str, dark: bool)
     needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
-    let s = App { shelf: shelf.clone(), dark }
+    let s = App { shelf: shelf.clone(), dark, rest: 0 }
     refresh(mut s)
     let r = open_test()
     defer r.close()

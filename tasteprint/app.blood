@@ -5,7 +5,7 @@ pub enum Win { Library, Panel }
 
 /// What can be done with one save, in the library and on its own page.
 @derive(Copy, Eq)
-pub enum Act { Note, Kind, Tags, Page, Copy, Files, Capture, Read, Delete }
+pub enum Act { Note, Kind, Tags, Page, Copy, CopyName, Files, Capture, Read, Delete }
 
 /// Something that opens over the window, and is closed by a click beside it.
 @derive(Copy, Eq)
@@ -72,8 +72,8 @@ pub enum Msg {
     KeyFrame { by: i64 }
     /// To this part of the film, from 0 to 1. While the user holds it there, it does not play.
     Seek { share: f32, held: bool }
-    /// A film needs a turn for every frame that the screen shows.
-    Clocked
+    /// A film that plays is a second further.
+    Second
     /// The note is clicked at this byte, to change it.
     Write { at: u64 }
     Pen { act: PenAct }
@@ -172,6 +172,14 @@ pub struct App {
     /// Which of its files is on show.
     file: u64 = 0
     film: Film = Film {}
+    /// Over the window, for what macOS draws by itself. It is on while there is a film.
+    pane: Option<mac.Pane> = .None
+    pane_on: bool = false
+    /// How long a turn waits for something to happen, in milliseconds, when nothing is on its way. Tests do not wait.
+    rest: u64 = ui.app.DEFAULT_IDLE_WAIT_MS
+    /// Where the film and its time line were drawn last.
+    film_spot: Option<ui.Rect> = .None
+    head_spot: Option<ui.Rect> = .None
     more_words: bool = false
     /// The code that was just copied, and when.
     copied: str = ""
@@ -347,6 +355,7 @@ fn declare_windows(s: App, menu: Option<i32>, mut sh: ui.app.Shell<Win, Msg>) {
     // The bar has a window only while it is needed. With two of them `ui` wakes up sixty times a second, all day.
     if s.wants_panel || s.panel_visible { declare_bar(s, theme, motion, mut sh) }
     sh.every("tick", std.time.millis(1000), .Tick)
+    if s.film.next is .Some((due, _)) { sh.at("second", due, .Second) }
     if s.editing is .Note { sh.every("blink", std.time.millis(530), .Blink) }
     if menu is .Some(fd) { sh.fd(fd, .MenuBar) }
 }

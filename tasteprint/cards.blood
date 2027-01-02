@@ -35,6 +35,8 @@ const BESIDE_WORDS: f32 = INSET + ROW + INSET
 /// The dark ground under the words is even from here above them, and is gone this much higher.
 const GROUND_ABOVE: f32 = 10.0
 const GROUND_FADE: f32 = 56.0
+/// From the bottom of a card to the top of that ground, when there are as many words as there can be.
+const WORDS_HIGH: f32 = INSET + 59.0 + GROUND_ABOVE + GROUND_FADE
 /// How much of the picture it takes. The words must be easy to read over other words.
 const GROUND: f32 = 0.92
 
@@ -117,9 +119,9 @@ fn draw_card(s: App, c: Cell, grown: f32, l: Look, mut v: ui.View<Msg>) {
 
 /// A box at the edges of a card, for what stands there.
 @inline
-priv fn at_edges(mut v: ui.View<Msg>, key: str, size: ui.Size, right: bool, bottom: bool, body: |mut ui.View<Msg>| -> ()) {
-    let pad = ui.Insets.all(INSET)
-    v.col(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: if right { .End } else { .Start }, justify: if bottom { .End } else { .Start }, pad }) { mut v => body(mut v) }
+priv fn at_edges(mut v: ui.View<Msg>, key: str, size: ui.Size, right: bool, bottom: bool, over: bool, body: |mut ui.View<Msg>| -> ()) {
+    let style = v.style(raised(over, ui.Style { pad: ui.Insets.all(INSET) }))
+    v.col(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: if right { .End } else { .Start }, justify: if bottom { .End } else { .Start }, style }) { mut v => body(mut v) }
 }
 
 priv fn draw_front(s: App, at: u64, size: ui.Size, l: Look, mut v: ui.View<Msg>) {
@@ -129,45 +131,53 @@ priv fn draw_front(s: App, at: u64, size: ui.Size, l: Look, mut v: ui.View<Msg>)
     let shown = picture(s, item, front.still, pixels_for(shape, size.w - 2.0))
     framed(mut v, "picture", size, CORNER, l.line, l.raised) { mut v, fit =>
         if shown is .Some(p) && p.image is .Some(image) { cover(mut v, "cover", fit, image, p.shape) }
-        if s.film.plays_on(item.id) && s.film.frame() is .Some(frame) { cover(mut v, "film", fit, frame, shape) }
+        if s.film.card == item.id && s.film.on { v.surface("film", FILM_SPOT, .Fixed(fit.w), .Fixed(fit.h)) }
         draw_dots(s, item, fit, fit.h, shown is .None, mut v)
     }
 
+    let over = s.film.lies_under(item.id)
+    let apart = over && !(s.pane is .None)
     // With a key the words are there at once, and with the pointer they fade.
     let target: f32 = if speaks(s) == item.id { 1.0 } else { 0.0 }
     let words_on = if s.by_keys || s.calm { target } else { v.spring("speaks", target, SPEAK) }
     let link = item.source is .Link(_)
     if words_on < 1.0 && face_of(s, at) is .Some(face) {
-        v.stack("maker", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style { opacity: 1.0 - words_on }) }) { mut v =>
+        v.stack("maker", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(raised(over, ui.Style { opacity: 1.0 - words_on })) }) { mut v =>
             v.decorative()
             v.col("place", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(INSET - FACE_EDGE) }) { mut v => v.image("face", ui.Size { w: FACE_WIDE, h: FACE_WIDE }, face) }
         }
     }
     if words_on > 0.0 {
         // Not inside the frame: two soft edges on one another would let the picture shine through at the corners.
-        v.stack("words", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style { opacity: words_on, radius: CORNER, clip_children: true }) }) { mut v =>
+        v.col("words", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), justify: .End, style: v.style(raised(over, ui.Style { opacity: words_on })) }) { mut v =>
             v.decorative()
-            draw_words_on(caption(item, 0, s.whens[at].day, s.query), size, link, l, mut v)
+            // Only as high as they can be. Over a film they are above the bar too, and a card reaches under that.
+            v.row("low", ui.Box { h: .Fixed(std.num.min(WORDS_HIGH, size.h)), align: .End, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.stack("all", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style { radius: CORNER, clip_children: true }) }) { mut v =>
+                    draw_words_on(caption(item, 0, s.whens[at].day, s.query), size, link, apart, l, mut v)
+                }
+            }
         }
     }
-    draw_mark(s, front.mark, size, mut v)
-    if link { draw_out(s, item.id, size, mut v) }
+    // Over a film it cannot go under the bar, and under the film half of it would show.
+    if !over || s.film.mark_clear { draw_mark(s, front.mark, size, over, mut v) }
+    if link { draw_out(s, item.id, size, over, mut v) }
 }
 
 /// The note and the heading, white on the picture. Three lines at most.
-priv fn draw_words_on(c: Caption, size: ui.Size, link: bool, l: Look, mut v: ui.View<Msg>) {
+priv fn draw_words_on(c: Caption, size: ui.Size, link: bool, apart: bool, l: Look, mut v: ui.View<Msg>) {
     let wide = size.w - INSET - if link { BESIDE_WORDS } else { INSET }
     let first = lines(mut v, c.first, sf(15.0, if c.yours { YOURS } else { PLAIN }), wide, 2)
     let second: Vec<str> = if c.second.is_empty() { [] } else { lines(mut v, c.second, sf(13.0, PLAIN), wide, 3 - first.len()) }
     let high = 20.0 * first.len().to_f32() + 18.0 * second.len().to_f32() + 1.0
     let even = std.num.min(INSET + high + GROUND_ABOVE, size.h)
     v.col("ground", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), justify: .End }) { mut v =>
-        darken(mut v, std.num.min(GROUND_FADE, size.h - even))
-        v.rect("even", ui.Box { h: .Fixed(even), style: v.style(ui.Style { bg: .Some(black(GROUND)) }) })
+        darken(mut v, std.num.min(GROUND_FADE, size.h - even), apart)
+        v.rect("even", ui.Box { h: .Fixed(even), style: v.style(ui.Style { bg: .Some(black_on(GROUND, apart)) }) })
     }
     // The line around the card is the same with and without the words.
     v.rect("line", ui.Box { h: .Fill, style: v.style(ui.Style { radius: CORNER, border_w: 1.0, border: .Some(l.line) }) })
-    at_edges(mut v, "said", size, false, true) { mut v =>
+    at_edges(mut v, "said", size, false, true, false) { mut v =>
         paragraph(mut v, "first", first, 20.0, words(mut v, 15.0, if c.yours { YOURS } else { PLAIN }, WHITE))
         v.spacer("gap", .Fill, .Fixed(1.0))
         let quiet = WHITE.with_alpha(looks_like(0.82, WHITE, ui.Color.from_rgb(0x111111, 1.0)))
@@ -176,34 +186,34 @@ priv fn draw_words_on(c: Caption, size: ui.Size, link: bool, l: Look, mut v: ui.
 }
 
 /// From nothing to the ground under the words, softly at both ends. In pieces, as `fade` is.
-priv fn darken(mut v: ui.View<Msg>, long: f32) {
+priv fn darken(mut v: ui.View<Msg>, long: f32, apart: bool) {
     let pieces: u64 = 8
     if long < 1.0 { return }
     for at in 0..pieces {
         let (a, b) = ((long * at.to_f32() / pieces.to_f32()).round(), (long * (at + 1).to_f32() / pieces.to_f32()).round())
-        let style = v.style(ui.Style { gradient: .Some(ui.Gradient { from: darker(a / long), to: darker(b / long), vertical: true }) })
+        let style = v.style(ui.Style { gradient: .Some(ui.Gradient { from: darker(a / long, apart), to: darker(b / long, apart), vertical: true }) })
         v.rect("piece$at", ui.Box { h: .Fixed(b - a), style })
     }
 }
 
-priv fn darker(t: f32) -> ui.Color { black(GROUND * t * t * (3.0 - 2.0 * t)) }
+priv fn darker(t: f32, apart: bool) -> ui.Color { black_on(GROUND * t * t * (3.0 - 2.0 * t), apart) }
 
 /// The ground of what lies on a picture. The thin white edge keeps its shape on a black one.
-priv fn on_picture(mut v: ui.View<Msg>, pad: ui.Insets) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(black(0.6)), radius: ROW / 2.0, border_w: 1.0, border: .Some(WHITE.with_alpha(0.04)), pad })
+priv fn on_picture(mut v: ui.View<Msg>, pad: ui.Insets, apart: bool) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(black_on(0.6, apart)), radius: ROW / 2.0, border_w: 1.0, border: .Some(WHITE.with_alpha(0.04)), pad })
 }
 
-priv fn draw_mark(s: App, mark: Mark, size: ui.Size, mut v: ui.View<Msg>) {
+priv fn draw_mark(s: App, mark: Mark, size: ui.Size, over: bool, mut v: ui.View<Msg>) {
     let (which, text): (Option<Icon>, str) = match mark {
         .None => return
         .Several(n) => (.Some(.Pictures), "$n")
         .Film(seconds) => (.Some(.Film), minutes(seconds))
         .Gif => (.None, "GIF")
     }
-    at_edges(mut v, "mark", size, true, false) { mut v =>
+    at_edges(mut v, "mark", size, true, false, over) { mut v =>
         v.decorative()
         let pad = ui.Insets { left: if which is .None { 10.0 } else { 7.0 }, top: 0.0, right: 10.0, bottom: 0.0 }
-        v.row("ground", ui.Box { w: .Hug, h: .Fixed(ROW), gap: 4.0, align: .Center, style: on_picture(mut v, pad) }) { mut v =>
+        v.row("ground", ui.Box { w: .Hug, h: .Fixed(ROW), gap: 4.0, align: .Center, style: on_picture(mut v, pad, over && !(s.pane is .None)) }) { mut v =>
             if which is .Some(one) { icon(s, mut v, one, false) }
             v.text("text", text, words(mut v, 13.0, PLAIN, WHITE))
         }
@@ -211,14 +221,14 @@ priv fn draw_mark(s: App, mark: Mark, size: ui.Size, mut v: ui.View<Msg>) {
 }
 
 /// The way to where it comes from. Its disc is the button.
-priv fn draw_out(s: App, id: i64, size: ui.Size, mut v: ui.View<Msg>) {
-    at_edges(mut v, "out", size, true, true) { mut v =>
+priv fn draw_out(s: App, id: i64, size: ui.Size, raise: bool, mut v: ui.View<Msg>) {
+    at_edges(mut v, "out", size, true, true, raise) { mut v =>
         let over = v.is_hovered(v.scope_id().child("action"))
         v.stack("action", ui.Box { w: .Fixed(ROW), h: .Fixed(ROW), style: v.style(ui.Style { pressed_opacity: .Some(0.8) }) }) { mut v =>
             v.on_click(.Visit { id })
             v.describe(0, "Open page")
             // The disc is a box of its own, because what fades also glides when its place in its box changes.
-            let disc = v.style(ui.Style { bg: .Some(black(if over { 0.8 } else { 0.6 })), radius: ROW / 2.0, transition: if over { .Snap } else { .Curve(HOVER_OFF) } })
+            let disc = v.style(ui.Style { bg: .Some(black_on(if over { 0.8 } else { 0.6 }, raise && !(s.pane is .None))), radius: ROW / 2.0, transition: if over { .Snap } else { .Curve(HOVER_OFF) } })
             v.rect("disc", ui.Box { h: .Fill, style: disc })
             icon(s, mut v, .Out, false)
         }
@@ -249,8 +259,8 @@ priv fn draw_bare(s: App, at: u64, size: ui.Size, l: Look, mut v: ui.View<Msg>) 
             two_tones(mut v, "why", what, why, wide, l)
         }
     }
-    if !failed.is_empty() { at_edges(mut v, "retry", size, false, true) { mut v => filled_button(mut v, "again", "Try again", ROW / 2.0, l, .Again { id: item.id }) } }
-    if link { draw_out(s, item.id, size, mut v) }
+    if !failed.is_empty() { at_edges(mut v, "retry", size, false, true, false) { mut v => filled_button(mut v, "again", "Try again", ROW / 2.0, l, .Again { id: item.id }) } }
+    if link { draw_out(s, item.id, size, false, mut v) }
 }
 
 /// The dots of a save without a picture, down to `end`. When the picture arrives they fade off it, once.

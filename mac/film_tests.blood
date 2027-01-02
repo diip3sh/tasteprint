@@ -15,30 +15,31 @@ priv fn wait_for(done: || -> bool) -> bool needs { Films } {
     false
 }
 
-test "a film hands over its frames, goes to a moment, and goes round" {
+test "a film shows its frames, goes to a moment, and goes round" {
     provide { Cocoa, Films } {
-        let film = Film.open(FILM, 32, 32)
+        let film = Film.open(FILM)
         assert wait_for(|| -> bool { film.ready() })
         assert film.has_sound()
         // It stands still until it is told to play.
         film.go(1.5)
         let at = 0.0
-        assert wait_for(|| -> bool { if film.frame() is .Some((frame, time)) { let_go(frame); at = time }; (at - 1.5).abs() < 0.05 })
+        assert wait_for(|| -> bool { if film.arrived() is .Some(time) { at = time }; (at - 1.5).abs() < 0.05 })
+        assert wait_for(|| -> bool { film.has_frame() })
         assert (film.now() - 1.5).abs() < 0.05
         breathe(0.1)
         assert (film.now() - 1.5).abs() < 0.05
         film.play()
         assert wait_for(|| -> bool { film.now() < 1.0 })
-        assert wait_for(|| -> bool { let next = film.frame(); if next is .Some((f, _)) { let_go(f) }; !(next is .None) })
+        assert wait_for(|| -> bool { !(film.arrived() is .None) })
         film.close()
     }
 }
 
-test "a GIF hands over its frames with the time each one stays" {
+test "a GIF shows its frames, each for its own time" {
     provide { Films } {
         let .Some(gif) = Gif.open(GIF) else { assert false; return }
         let waits: Vec<u64> = []
-        for _ in 0..3 { if gif.next() is .Some((_, wait)) { waits.push(wait / 1_000_000) } }
+        for _ in 0..3 { if gif.next() is .Some(wait) { waits.push(wait / 1_000_000) } }
         assert waits == [50, 300, 50]
         gif.close()
         assert Gif.open("$GIF.missing") is .None

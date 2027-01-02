@@ -68,6 +68,12 @@ fn looks_like(share: f32, ink: ui.Color, ground: ui.Color) -> f32 {
 /// Black that takes `share` of the brightness from the picture it lies on.
 fn black(share: f32) -> ui.Color { ui.Color.from_rgb(0, 1.0 - light(1.0 - share)) }
 
+/// The same over a film. There macOS mixes the colours, and it does so by how they look.
+fn black_on(share: f32, film: bool) -> ui.Color { if film { ui.Color.from_rgb(0, share) } else { black(share) } }
+
+/// What lies `over` a film is drawn above it. It does not keep clicks from what is beneath.
+fn raised(over: bool, style: ui.Style) -> ui.Style { if over { ui.Style { overlay: true, blocks_input: false, ..style } } else { style } }
+
 fn hex_of(c: ui.Color) -> u32 { eight_bits(c.r) * 65536 + eight_bits(c.g) * 256 + eight_bits(c.b) }
 priv fn eight_bits(part: f32) -> u32 { (seen(part) * 255.0 + 0.5).to_u32() }
 

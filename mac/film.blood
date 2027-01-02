@@ -5,10 +5,10 @@ namespace mac
 pub struct Moment { priv value: i64, priv scale: i32, priv flags: u32, priv epoch: i64 }
 
 /// A `CGRect`.
-@repr(C) @derive(Copy)
-pub struct Area { priv x: f64, priv y: f64, priv w: f64, priv h: f64 }
+@repr(C) @derive(Copy, Eq)
+pub struct Area { x: f64, y: f64, w: f64, h: f64 }
 
-/// AVFoundation plays a film and ImageIO reads a GIF. Both hand over frames that live on the graphics card.
+/// AVFoundation plays a film, ImageIO reads a GIF, and Core Animation puts both on screen.
 pub extern service Films {
     /// What macOS makes between these two goes away with the second. The app's own loop would keep it for good.
     fn pool() -> u64 = "objc_autoreleasePoolPush"
@@ -22,6 +22,7 @@ pub extern service Films {
     @objc("stringWithUTF8String:") fn string(cls: objc.ObjcClass, text: std.ffi.CStr) -> Option<Obj>
     @objc_class("NSNumber") fn number_class() -> objc.ObjcClass
     @objc("numberWithInteger:") fn number(cls: objc.ObjcClass, value: i64) -> Obj
+    @objc("numberWithDouble:") fn fraction(cls: objc.ObjcClass, value: f64) -> Obj
     @objc("doubleValue") fn double(number: Obj) -> f64
     @objc_class("NSMutableDictionary") fn dictionary_class() -> objc.ObjcClass
     @objc("setObject:forKey:") fn set(dictionary: Obj, value: Obj, key: Obj)
@@ -45,7 +46,7 @@ pub extern service Films {
     @objc("asset") fn asset(item: Obj) -> Obj
     @objc("tracksWithMediaType:") fn tracks(asset: Obj, kind: Obj) -> Obj
     @objc_class("AVPlayerItemVideoOutput") fn output_class() -> objc.ObjcClass
-    @objc("initWithPixelBufferAttributes:") fn init_output(output: Obj, attributes: Obj) -> Obj
+    @objc("initWithPixelBufferAttributes:") fn init_output(output: Obj, attributes: Option<Obj>) -> Obj
     @objc("addOutput:") fn add_output(item: Obj, output: Obj)
     @objc("setMuted:") fn set_muted(player: Obj, yes: bool)
     @objc("setVolume:") fn set_volume(player: Obj, volume: f32)
@@ -58,6 +59,50 @@ pub extern service Films {
     @objc("hasNewPixelBufferForItemTime:") fn has_new(output: Obj, move at: Moment) -> bool
     @objc("copyPixelBufferForItemTime:itemTimeForDisplay:") fn copy(output: Obj, move at: Moment, mut shown: Moment) -> Option<Obj>
     @objc("seekToTime:toleranceBefore:toleranceAfter:") fn seek(player: Obj, move to: Moment, move before: Moment, move after: Moment)
+
+    @objc("contentView") fn content(window: Obj) -> Option<Obj>
+    @objc("bounds") fn bounds(view: Obj) -> Area
+    @objc_class("NSView") fn view_class() -> objc.ObjcClass
+    @objc("initWithFrame:") fn init_view(view: Obj, move r: Area) -> Obj
+    @objc("setLayer:") fn set_layer(view: Obj, layer: Obj)
+    @objc("setWantsLayer:") fn use_layer(view: Obj, yes: bool)
+    @objc("setHidden:") fn hide(view: Obj, yes: bool)
+    @objc("setHidden:") fn hide_layer(layer: Obj, yes: bool)
+    @objc("addSubview:") fn add_view(view: Obj, other: Obj)
+    @objc_class("CALayer") fn layer_class() -> objc.ObjcClass
+    @objc_class("AVPlayerLayer") fn player_layer_class() -> objc.ObjcClass
+    @objc("playerLayerWithPlayer:") fn layer_of(cls: objc.ObjcClass, player: Obj) -> Obj
+    @objc("setVideoGravity:") fn set_gravity(layer: Obj, how: Obj)
+    @objc("isReadyForDisplay") fn has_frame(layer: Obj) -> bool
+    @objc("addSublayer:") fn add_layer(layer: Obj, other: Obj)
+    @objc("removeFromSuperlayer") fn take_off(layer: Obj)
+    @objc("setFrame:") fn set_frame(layer: Obj, move r: Area)
+    @objc("setMasksToBounds:") fn cut_to_bounds(layer: Obj, yes: bool)
+    @objc("setCornerRadius:") fn set_corner(layer: Obj, radius: f64)
+    @objc("setOpacity:") fn set_opacity(layer: Obj, share: f32)
+    @objc("setBackgroundColor:") fn set_colour(layer: Obj, colour: u64)
+    @objc("setContents:") fn set_contents(layer: Obj, surface: Obj)
+    @objc("setMask:") fn set_mask(layer: Obj, mask: Option<Obj>)
+    @objc_class("CAGradientLayer") fn gradient_class() -> objc.ObjcClass
+    @objc("setColors:") fn set_colours(gradient: Obj, colours: Obj)
+    @objc_class("NSMutableArray") fn list_class() -> objc.ObjcClass
+    @objc("addObject:") fn add(list: Obj, colour: u64)
+    fn grey(light: f64, opacity: f64) -> u64 = "CGColorCreateGenericGray"
+    @objc_class("CABasicAnimation") fn animation_class() -> objc.ObjcClass
+    @objc("animationWithKeyPath:") fn animation(cls: objc.ObjcClass, what: Obj) -> Obj
+    @objc("setFromValue:") fn set_from(animation: Obj, value: Obj)
+    @objc("setToValue:") fn set_to(animation: Obj, value: Obj)
+    @objc("setDuration:") fn set_duration(animation: Obj, seconds: f64)
+    @objc("setTimeOffset:") fn set_offset(animation: Obj, seconds: f64)
+    @objc("setRepeatCount:") fn set_rounds(animation: Obj, count: f32)
+    @objc("addAnimation:forKey:") fn animate(layer: Obj, animation: Obj, key: Obj)
+    @objc("removeAnimationForKey:") fn stand_still(layer: Obj, key: Obj)
+    @objc_class("CATransaction") fn change_class() -> objc.ObjcClass
+    @objc("begin") fn begin(cls: objc.ObjcClass)
+    @objc("commit") fn commit(cls: objc.ObjcClass)
+    @objc("flush") fn flush(cls: objc.ObjcClass)
+    @objc("setDisableActions:") fn at_once(cls: objc.ObjcClass, yes: bool)
+    @objc("setAnimationDuration:") fn set_pace(cls: objc.ObjcClass, seconds: f64)
 
     fn source(url: Obj, options: u64) -> u64 = "CGImageSourceCreateWithURL"
     fn frames(source: u64) -> u64 = "CGImageSourceGetCount"
@@ -102,12 +147,12 @@ const BGRA: i64 = 0x42475241
 priv fn moment(seconds: f64) -> Moment { Moment { value: (seconds * 600.0).to_i64(), scale: 600, flags: 1, epoch: 0 } }
 priv fn Moment.seconds(m: Moment) -> f64 { if m.scale <= 0 { 0.0 } else { m.value.to_f64() / m.scale.to_f64() } }
 
-/// A film that goes round without a gap. Nothing of it is on screen by itself.
+/// A film that goes round without a gap. `layer` is what there is to see of it, and macOS keeps that up to date.
 @derive(Copy)
-pub struct Film { player: Obj, looper: Obj, wish: Obj }
+pub struct Film { player: Obj, looper: Obj, layer: Obj }
 
-/// It is silent and stands still. Its frames will be `w` by `h` pixels.
-pub fn Film.open(path: str, w: u64, h: u64) -> Film needs { Films } {
+/// It is silent and stands still.
+pub fn Film.open(path: str) -> Film needs { Films } {
     let pool = Films.pool()
     defer Films.drain(pool)
     let player = Films.make(Films.player_class())
@@ -119,24 +164,23 @@ pub fn Film.open(path: str, w: u64, h: u64) -> Film needs { Films } {
     Films.wait_for_more(player, false)
     let item = Films.item_at(Films.item_class(), Films.file_url(Films.url_class(), name(path)))
     let looper = Films.keep(Films.looper(Films.looper_class(), player, item))
-    let wish = wishes([("PixelFormatType", BGRA), ("MetalCompatibility", 1), ("Width", w.to_i64()), ("Height", h.to_i64())])
-    let shared = Films.make(Films.dictionary_class())
-    Films.set(wish, shared, name("IOSurfaceProperties"))
-    Films.free(shared)
-    Film { player, looper, wish }
+    let layer = Films.keep(Films.layer_of(Films.player_layer_class(), player))
+    Films.set_gravity(layer, name("AVLayerVideoGravityResize"))
+    Film { player, looper, layer }
 }
 
 pub fn Film.close(film: Film) needs { Films } {
     let pool = Films.pool()
     defer Films.drain(pool)
     Films.pause(film.player)
+    take_off(film.layer)
     Films.stop_looping(film.looper)
     Films.empty(film.player)
-    for part in [film.looper, film.player, film.wish] { Films.free(part) }
+    for part in [film.looper, film.player, film.layer] { Films.free(part) }
 }
 
 /// Whether it can start. The player takes turns between a few copies of the film, which are only there when it is
-/// ready, and each of them needs its own way out.
+/// ready. Each of them gets a way out, in the film's own format, which is how `arrived` knows where it is.
 pub fn Film.ready(film: Film) -> bool needs { Films } {
     let pool = Films.pool()
     defer Films.drain(pool)
@@ -144,12 +188,15 @@ pub fn Film.ready(film: Film) -> bool needs { Films } {
     for index in 0u64..Films.count(copies) {
         let copy = Films.nth(copies, index)
         if Films.count(Films.outputs(copy)) > 0 { continue }
-        let output = Films.init_output(Films.alloc(Films.output_class()), film.wish)
+        let output = Films.init_output(Films.alloc(Films.output_class()), .None)
         Films.add_output(copy, output)
         Films.free(output)
     }
     if Films.item(film.player) is .Some(item) { Films.status(item) == 1 && Films.count(Films.outputs(item)) > 0 } else { false }
 }
+
+/// Whether there is something to see in its layer.
+pub fn Film.has_frame(film: Film) -> bool needs { Films } { Films.has_frame(film.layer) }
 
 pub fn Film.has_sound(film: Film) -> bool needs { Films } {
     let pool = Films.pool()
@@ -175,7 +222,7 @@ pub fn Film.make_loud(film: Film, yes: bool) needs { Films } {
     Films.set_muted(film.player, !yes)
 }
 
-/// How many seconds into it.
+/// How many seconds into it. After `go` that is the new moment at once, before there is anything of it to see.
 pub fn Film.now(film: Film) -> f64 needs { Films } {
     let pool = Films.pool()
     defer Films.drain(pool)
@@ -189,24 +236,25 @@ pub fn Film.go(film: Film, seconds: f64) needs { Films } {
     Films.seek(film.player, moment(seconds), moment(0.0), moment(0.0))
 }
 
-/// The frame for this moment, a `CVPixelBuffer`, or nothing when that is still the last one. `let_go` of it after use.
-/// With it comes the moment it belongs to: shortly after `go` that can still be the one before.
-pub fn Film.frame(film: Film) -> Option<(u64, f64)> needs { Films } {
+/// The moment of the frame that has come since the last time this was asked, or nothing. Shortly after `go` that can
+/// still be one from before.
+pub fn Film.arrived(film: Film) -> Option<f64> needs { Films } {
     let pool = Films.pool()
     defer Films.drain(pool)
-    let found: Option<(u64, f64)> = .None
+    let found: Option<f64> = .None
     if Films.item(film.player) is .Some(item) && Films.first(Films.outputs(item)) is .Some(output) {
         let at = Films.now(film.player)
         let shown = moment(0.0)
-        if Films.has_new(output, at) && Films.copy(output, at, mut shown) is .Some(frame) { found = .Some((frame.raw, shown.seconds())) }
+        if Films.has_new(output, at) && Films.copy(output, at, mut shown) is .Some(frame) {
+            Films.release(frame.raw)
+            found = .Some(shown.seconds())
+        }
     }
     found
 }
 
-pub fn let_go(frame: u64) needs { Films } { Films.release(frame) }
-
-/// A GIF, one frame after the other.
-pub struct Gif { source: u64, w: u64, h: u64, at: u64, surfaces: Vec<Obj>, waits: Vec<u64> }
+/// A GIF, one frame after the other, in its `layer`.
+pub struct Gif { source: u64, w: u64, h: u64, at: u64, layer: Obj, surfaces: Vec<Obj>, waits: Vec<u64> }
 
 pub fn Gif.open(path: str) -> Option<Gif> needs { Films } {
     let pool = Films.pool()
@@ -223,12 +271,16 @@ pub fn Gif.open(path: str) -> Option<Gif> needs { Films } {
         let surfaces = [Films.init_surface(Films.alloc(Films.surface_class()), wish) for _ in 0..3]
         Films.free(wish)
         let waits = [wait_of(source, index) for index in 0u64..Films.frames(source)]
-        made = .Some(Gif { source, w, h, at: 0, surfaces, waits })
+        made = .Some(Gif { source, w, h, at: 0, layer: Films.make(Films.layer_class()), surfaces, waits })
     } else if source != 0 { Films.release(source) }
     made
 }
 
 pub fn Gif.close(gif: Gif) needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    take_off(gif.layer)
+    Films.free(gif.layer)
     for surface in gif.surfaces { Films.free(surface) }
     Films.release(gif.source)
 }
@@ -242,18 +294,17 @@ priv fn wait_of(source: u64, index: u64) -> u64 needs { Films } {
     if seconds < 0.02 { 100_000_000 } else { (seconds * 1_000_000_000.0).to_u64() }
 }
 
-/// Draws the next frame. It is an `IOSurface` with its colours multiplied by their alpha, and stays for this many
-/// nanoseconds. The GIF keeps it.
-pub fn Gif.next(mut gif: Gif) -> Option<(u64, u64)> needs { Films } {
+/// Shows the next frame, which stays for this many nanoseconds.
+pub fn Gif.next(mut gif: Gif) -> Option<u64> needs { Films } {
     let index = gif.at % gif.waits.len()
     let surface = gif.surfaces[gif.at % 3]
     gif.at += 1
     let wait = gif.waits[index]
-    let (w, h, source) = (gif.w, gif.h, gif.source)
+    let (w, h, source, layer) = (gif.w, gif.h, gif.source, gif.layer)
     let pool = Films.pool()
     defer Films.drain(pool)
     let picture = Films.frame(source, index, 0)
-    if picture == 0 { Option<(u64, u64)>.None } else {
+    if picture == 0 { Option<u64>.None } else {
         let all = Area { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }
         let _ = Films.lock(surface, 0, .None)
         let space = Films.colours()
@@ -265,8 +316,152 @@ pub fn Gif.next(mut gif: Gif) -> Option<(u64, u64)> needs { Films } {
         Films.release(space)
         let _ = Films.unlock(surface, 0, .None)
         Films.release(picture)
-        .Some((surface.raw, wait))
+        let change = begin_change()
+        Films.set_contents(layer, surface)
+        Films.commit(change)
+        .Some(wait)
     }
+}
+
+/// Where films are on screen: a view over what `ui` draws in a window, with layers that macOS moves and draws by itself.
+/// The app has no work with a film that plays. Only what has `overlay` in its `ui` style stands above this.
+pub struct Pane { view: Obj, content: Obj, room: Obj, frame: Obj, line: Obj, head: Obj, fade: Obj, edge: Obj, rest: Obj }
+
+const HEAD: f64 = 4.0
+
+/// Over the window with this title, or nothing while there is none. It is hidden.
+pub fn Pane.open(title: str) -> Option<Pane> needs { Cocoa, Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    let made: Option<Pane> = .None
+    if window_called(title) is .Some(window) && Films.content(window) is .Some(content) {
+        let layers = [Films.make(Films.layer_class()) for _ in 0..8]
+        let (all, room, frame, line) = (layers[0], layers[1], layers[2], layers[3])
+        let (head, core, rest) = (layers[4], layers[5], layers[6])
+        // It is only on while a film reaches into it, so it stays ours.
+        let fade = Films.keep(layers[7])
+        let edge = Films.make(Films.gradient_class())
+        let colours = Films.make(Films.list_class())
+        // From the bottom up.
+        for opacity in [1.0f64, 0.0] {
+            let colour = Films.grey(0.0, opacity)
+            Films.add(colours, colour)
+            Films.release(colour)
+        }
+        Films.set_colours(edge, colours)
+        Films.free(colours)
+        paint(rest, 0.0, 1.0)
+        for layer in [room, frame, line] { Films.cut_to_bounds(layer, true) }
+        paint(head, 0.0, 0.79)
+        paint(core, 1.0, 1.0)
+        for (layer, on) in [(room, all), (frame, room), (line, room), (head, line), (core, head), (edge, fade), (rest, fade)] { Films.add_layer(on, layer) }
+        // The view has no size, so a click never ends on it. Its layers reach out of it.
+        let view = Films.init_view(Films.alloc(Films.view_class()), Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+        Films.set_layer(view, all)
+        Films.use_layer(view, true)
+        Films.hide(view, true)
+        Films.add_view(content, view)
+        Films.set_frame(core, Area { x: 1.0, y: 0.0, w: 2.0, h: 1000.0 })
+        for layer in layers { Films.free(layer) }
+        Films.free(edge)
+        made = .Some(Pane { view, content, room, frame, line, head, fade, edge, rest })
+    }
+    made
+}
+
+/// Starts a change that is there at once. `Films.commit` ends it.
+priv fn begin_change() -> objc.ObjcClass needs { Films } {
+    let change = Films.change_class()
+    Films.begin(change)
+    Films.at_once(change, true)
+    change
+}
+
+priv fn paint(layer: Obj, light: f64, opacity: f64) needs { Films } {
+    let colour = Films.grey(light, opacity)
+    Films.set_colour(layer, colour)
+    Films.release(colour)
+}
+
+priv fn take_off(layer: Obj) needs { Films } {
+    let change = begin_change()
+    Films.take_off(layer)
+    Films.commit(change)
+}
+
+/// What moves, in the place of what moved before.
+pub fn Pane.show(pane: Pane, layer: Obj) needs { Films } {
+    let change = begin_change()
+    Films.set_opacity(pane.frame, 0.0)
+    Films.add_layer(pane.frame, layer)
+    Films.commit(change)
+}
+
+pub fn Pane.hide(pane: Pane, yes: bool) needs { Films } { Films.hide(pane.view, yes) }
+
+/// Puts `layer` where a picture of this `shape` stands in `at`: over all of it, cut off at both sides or at the bottom.
+/// Everything is measured from the top left of the window. Above `top` it fades away, over a height of `soft`.
+pub fn Pane.place(pane: Pane, layer: Obj, at: Area, shape: f64, corner: f64, top: f64, soft: f64, seen: bool) needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    let all = Films.bounds(pane.content)
+    let whole = if shape > at.w / at.h { (at.h * shape, at.h) } else { (at.w, at.w / shape) }
+    let change = begin_change()
+    Films.set_frame(pane.room, Area { x: 0.0, y: 0.0, w: all.w, h: all.h - top + soft })
+    Films.set_mask(pane.room, if at.y < top { .Some(pane.fade) } else { .None })
+    Films.set_frame(pane.fade, Area { x: 0.0, y: 0.0, w: all.w, h: all.h - top + soft })
+    Films.set_frame(pane.rest, Area { x: 0.0, y: 0.0, w: all.w, h: all.h - top })
+    Films.set_frame(pane.edge, Area { x: 0.0, y: all.h - top, w: all.w, h: soft })
+    Films.set_frame(pane.frame, flipped(at, all.h))
+    Films.set_corner(pane.frame, corner)
+    Films.set_frame(layer, Area { x: (at.w - whole.0) / 2.0, y: at.h - whole.1, w: whole.0, h: whole.1 })
+    Films.set_opacity(pane.frame, if seen { 1.0 } else { 0.0 })
+    Films.commit(change)
+    Films.flush(change)
+}
+
+/// macOS counts from the bottom.
+priv fn flipped(r: Area, high: f64) -> Area { Area { x: r.x, y: high - r.y - r.h, w: r.w, h: r.h } }
+
+/// What moves fades away, in so many seconds.
+pub fn Pane.fade(pane: Pane, seconds: f64) needs { Films } {
+    let change = Films.change_class()
+    Films.begin(change)
+    Films.set_pace(change, seconds)
+    Films.set_opacity(pane.frame, 0.0)
+    Films.commit(change)
+}
+
+/// The time line stands `at` there, and the film is `from` seconds into its `long` ones. While it `runs`, macOS moves
+/// the line that shows where it is.
+pub fn Pane.place_head(pane: Pane, at: Area, corner: f64, from: f64, long: f64, runs: bool) needs { Films } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    let all = Films.bounds(pane.content)
+    let (first, last) = (HEAD / 2.0, at.w - HEAD / 2.0)
+    let change = begin_change()
+    Films.hide_layer(pane.line, false)
+    Films.set_frame(pane.line, flipped(at, all.h))
+    Films.set_corner(pane.line, corner)
+    Films.set_frame(pane.head, Area { x: (last - first) * std.num.clamp(from / long, 0.0, 1.0), y: 0.0, w: HEAD, h: at.h })
+    Films.stand_still(pane.head, name("runs"))
+    if runs {
+        let move_on = Films.animation(Films.animation_class(), name("position.x"))
+        Films.set_from(move_on, Films.fraction(Films.number_class(), first))
+        Films.set_to(move_on, Films.fraction(Films.number_class(), last))
+        Films.set_duration(move_on, long)
+        Films.set_offset(move_on, from)
+        Films.set_rounds(move_on, 1000000.0)
+        Films.animate(pane.head, move_on, name("runs"))
+    }
+    Films.commit(change)
+}
+
+pub fn Pane.hide_head(pane: Pane) needs { Films } {
+    let change = begin_change()
+    Films.hide_layer(pane.line, true)
+    Films.stand_still(pane.head, name("runs"))
+    Films.commit(change)
 }
 
 /// Lets macOS work for a moment, as the app's own loop does. For tests, which have none.

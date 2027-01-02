@@ -13,6 +13,14 @@ fn name_of(item: library.Item) -> str {
     if item.evidence.title.is_empty() { address(item) } else { item.evidence.title.clone() }
 }
 
+/// What to paste to an agent, so that it gets this save and no other. The number is what it asks for, and the name is
+/// for who reads it later.
+fn name_for_agents(item: library.Item) -> str {
+    let name = name_of(item).replace("\n", " ")
+    if name.len() > 80 { name = start_of(name, 80) }
+    "Tasteprint save ${item.id} (“$name”)"
+}
+
 /// A kind as one word, the way it stands on the page of a save.
 fn kind_name(kind: str) -> str { if kind.is_empty() { "" } else { "${std.text.ascii_upper_str(kind[0..1].clone())}${kind[1..]}" } }
 

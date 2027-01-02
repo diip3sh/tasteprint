@@ -79,6 +79,9 @@ Now you can ask for things like:
 - "Find my saves with big type and show me what they have in common."
 - "Save this link, and note that I like the spacing."
 
+**To show Claude one save**, right-click it and choose Copy for Claude, or press ⇧⌘C. Paste it in the chat, and Claude looks
+at that save and no other.
+
 | Claude can | Claude can't |
 | --- | --- |
 | Read your taste, notes and saves, and look at the pictures | Rewrite or delete your notes |
@@ -166,6 +169,7 @@ The ones to know are **⇧⌘K** to save from any app, **/** to search, and **�
 | E, C, T | Edit the note, the kind or the tags |
 | O | Open the page |
 | ⌘C | Copy the link |
+| ⇧⌘C | Copy for Claude |
 | F | Show the files |
 | R | Capture again |
 | ⌘⌫ | Delete, after asking |

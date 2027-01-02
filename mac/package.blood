@@ -1,6 +1,6 @@
 /// What the app needs from AppKit that Blood's `ui` does not have: a menu bar item, the clipboard's text
 /// before a field has focus, dark mode, Reduce Motion, Dock clicks, closing a window, whether a window can be seen, whether a
-/// shortcut is free, and the frames of films and GIFs.
+/// shortcut is free, and films and GIFs that macOS keeps moving by itself.
 Package {
     name: "mac"
     caps: []
@@ -138,6 +138,49 @@ Package {
             "unlockWithOptions:seed:",
             "baseAddress",
             "bytesPerRow",
+            "numberWithDouble:",
+            "contentView",
+            "bounds",
+            "NSView",
+            "initWithFrame:",
+            "setLayer:",
+            "setWantsLayer:",
+            "setHidden:",
+            "addSubview:",
+            "CALayer",
+            "AVPlayerLayer",
+            "playerLayerWithPlayer:",
+            "setVideoGravity:",
+            "isReadyForDisplay",
+            "addSublayer:",
+            "removeFromSuperlayer",
+            "setFrame:",
+            "setMasksToBounds:",
+            "setCornerRadius:",
+            "setOpacity:",
+            "setBackgroundColor:",
+            "setContents:",
+            "setMask:",
+            "CAGradientLayer",
+            "setColors:",
+            "NSMutableArray",
+            "addObject:",
+            "CGColorCreateGenericGray",
+            "CABasicAnimation",
+            "animationWithKeyPath:",
+            "setFromValue:",
+            "setToValue:",
+            "setDuration:",
+            "setTimeOffset:",
+            "setRepeatCount:",
+            "addAnimation:forKey:",
+            "removeAnimationForKey:",
+            "CATransaction",
+            "begin",
+            "commit",
+            "flush",
+            "setDisableActions:",
+            "setAnimationDuration:",
             // Only for the tests, which have no event loop.
             "NSRunLoop",
             "currentRunLoop",
@@ -145,6 +188,6 @@ Package {
             "NSDate",
             "dateWithTimeIntervalSinceNow:",
         ]
-        macos: Link { frameworks: ["AppKit", "AVFoundation", "Carbon", "CoreFoundation", "CoreGraphics", "ImageIO", "IOSurface"] }
+        macos: Link { frameworks: ["AppKit", "AVFoundation", "Carbon", "CoreFoundation", "CoreGraphics", "ImageIO", "IOSurface", "QuartzCore"] }
     }
 }

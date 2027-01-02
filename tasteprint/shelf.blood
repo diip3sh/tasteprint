@@ -171,6 +171,8 @@ fn look_at_library(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool {
     let again = false
     if move slot is .Some(lw) {
         let (x, y) = (lw.session.scene.eph.pointer_x, lw.session.scene.eph.pointer_y)
+        s.film_spot = spot_of(lw, FILM_SPOT)
+        s.head_spot = spot_of(lw, HEAD_SPOT)
         if s.open is .Some(_) {
             let kind_at = lw.session.scene.rect_of(kind_row_id())
             // A menu that was opened with a key waits for its place.
@@ -187,9 +189,16 @@ fn look_at_library(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool {
             }
         }
         s.pointer = ui.app.Point { x, y }
+        // What is about to be drawn may move the film, and then that has to follow at once. Otherwise the next turn would
+        // only come back when something else happens.
+        if s.pane_on && lw.session.has_work() { r.wake_now() }
         r.restore_slot(ix, move lw)
     }
     again
+}
+
+priv fn spot_of(lw: ui.app.WindowSlot<Win, Msg>, spot: u32) -> Option<ui.Rect> {
+    if lw.session.scene.surface(spot) is .Some(p) && p.visible { .Some(p.rect) } else { .None }
 }
 
 /// The save that the pointer is on: the open one anywhere around its picture, or a card.

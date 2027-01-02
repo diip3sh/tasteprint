@@ -61,6 +61,16 @@ test "the note comes first, then what it is" {
     assert caption(item, 0, "Today", "").second == "zine"
 }
 
+test "what is copied for an agent names one save" {
+    let item = save_of("", "https://a.com/pricing")
+    item.id = 23
+    assert name_for_agents(item) == "Tasteprint save 23 (“Pricing for teams”)"
+    // A post has no title but its own words, which can be many.
+    item.evidence.title = "First line\n${std.text.repeat("word ", 40)}"
+    let long = name_for_agents(item)
+    assert long.starts_with("Tasteprint save 23 (“First line word") && long.ends_with("…”)") && long.len() < 120
+}
+
 test "a save says how far it is" {
     let item = save_of("", "https://a.com/pricing")
     item.evidence = library.Evidence {}

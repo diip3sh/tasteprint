@@ -75,10 +75,8 @@ priv fn rows_for_save(s: App) -> Vec<MenuRow> {
         out.push(MenuRow { label: "Copy link", key: "⌘C", apart: first, does: .Act(.Copy) })
         first = false
     }
-    if has_picture(item) {
-        out.push(MenuRow { label: "Show files", key: "F", apart: first, does: .Act(.Files) })
-        first = false
-    }
+    out.push(MenuRow { label: "Copy for Claude", key: "⇧⌘C", apart: first, does: .Act(.CopyName) })
+    if has_picture(item) { out.push(MenuRow { label: "Show files", key: "F", does: .Act(.Files) }) }
     if link { out.push(MenuRow { label: "Capture again", key: "R", does: .Act(.Capture) }) }
     if item.read() is .Some(_) || item.reading is .Failed(_) { out.push(MenuRow { label: "Read again", does: .Act(.Read) }) }
     out.push(MenuRow { label: if s.deleting { "Delete this and its files?" } else { "Delete…" }, key: if s.deleting { "↩" } else { "⌘⌫" }, apart: true, does: .Act(.Delete) })
@@ -100,30 +98,30 @@ const SHADE: f32 = 80.0
 const COARSE: f32 = 4.0
 
 /// The shadow under a menu of this size. The toolkit's own shows a seam when it is this soft.
-pub struct Shade { size: ui.Size, dark: bool, image: ui.ImageId }
+pub struct Shade { size: ui.Size, dark: bool, apart: bool, image: ui.ImageId }
 
 fn load_shade(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost } {
     if s.menu is .None { return false }
     let size = menu_size(s, menu_rows(s))
-    if s.shade is .Some(old) && old.size == size && old.dark == s.dark { return false }
-    let made = shade(size, if s.dark { 0.70 } else { 0.35 })
+    if s.shade is .Some(old) && old.size == size && old.dark == s.dark && old.apart == s.pane_on { return false }
+    let made = shade(size, if s.dark { 0.70 } else { 0.35 }, s.pane_on)
     let _ = r.with_window(.Library) { mut w =>
         if s.shade is .Some(old) { w.release_image(old.image) }
-        s.shade = .Some(Shade { size, dark: s.dark, image: w.upload_image(made.pixels, made.w.to_u64(), made.h.to_u64()) })
+        s.shade = .Some(Shade { size, dark: s.dark, apart: s.pane_on, image: w.upload_image(made.pixels, made.w.to_u64(), made.h.to_u64()) })
     }
     true
 }
 
 /// Black, blurred by 48 and moved down by 16.
-priv fn shade(size: ui.Size, strength: f32) -> image.Image {
+priv fn shade(size: ui.Size, strength: f32, apart: bool) -> image.Image {
     let w = ((size.w + 2.0 * SHADE) / COARSE).ceil().to_u32()
     let h = ((size.h + 2.0 * SHADE) / COARSE).ceil().to_u32()
     let across = [covered((x.to_f32() + 0.5) * COARSE - SHADE, size.w) for x in 0..w]
     let down = [covered((y.to_f32() + 0.5) * COARSE - SHADE - 16.0, size.h) for y in 0..h]
     let pixels: Vec<u8> = []
     for y in down { for x in across {
-        // Colours are mixed as light here, where the same strength looks weaker.
-        let alpha = 1.0 - ((1.0 - strength * x * y).ln() * 2.2).exp()
+        // Colours are mixed as light here, where the same strength looks weaker. Over a film macOS mixes them.
+        let alpha = if apart { strength * x * y } else { 1.0 - ((1.0 - strength * x * y).ln() * 2.2).exp() }
         for _ in 0..3 { pixels.push(0) }
         pixels.push((alpha * 255.0 + 0.5).to_u8())
     } }
@@ -152,15 +150,15 @@ fn draw_menu(s: App, l: Look, mut v: ui.View<Msg>) {
     // A click beside it closes it, and does nothing else.
     v.rect("beside", ui.Box { h: .Fill })
     v.on_input { move e => match e.kind { .Down { .. } => .Send(Msg.CloseMenu), .Wheel { .. } => .Take, _ => .Pass } }
-    let sheet = v.style(ui.Style {
+    let sheet = v.style(raised(s.pane_on, ui.Style {
         bg: .Some(l.raised), radius: 12.0, border_w: 1.0, border: .Some(l.line_raised), pad: ui.Insets.all(4.0)
         fade_enter: s.menu_fades, transition: if s.menu_fades { .Curve(ui.motion.Spring { duration: 0.1, bounce: 0.0 }) } else { .Snap }
-    })
+    }))
     if s.shade is .Some(shade) && shade.size == size {
         // What sticks out of the window at the left or at the top does so because it stands at the end of its box.
         let (x, y) = (left - SHADE, top - SHADE)
         let whole = ui.Size { w: wide + 2.0 * SHADE, h: high + 2.0 * SHADE }
-        let soft = v.style(ui.Style { fade_enter: s.menu_fades, transition: if s.menu_fades { .Curve(ui.motion.Spring { duration: 0.1, bounce: 0.0 }) } else { .Snap } })
+        let soft = v.style(raised(s.pane_on, ui.Style { fade_enter: s.menu_fades, transition: if s.menu_fades { .Curve(ui.motion.Spring { duration: 0.1, bounce: 0.0 }) } else { .Snap } }))
         v.col("shade", ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(y, 0.0), right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("inside", ui.Box { w: .Fixed(whole.w + std.num.min(x, 0.0)), h: .Fixed(whole.h + std.num.min(y, 0.0)), align: .End, justify: .End }) { mut v =>
                 v.image_styled("image", whole, shade.image, soft)

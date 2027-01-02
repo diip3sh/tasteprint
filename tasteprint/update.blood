@@ -169,7 +169,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             s.film.held = held
             s.film.go(share.to_f64() * s.film.long)
         }
-        .Clocked => clocked(mut s, mut cmds)
+        .Second => if s.film.next is .Some((_, at)) { s.film.at = at }
         .Write { at } => if s.editing is .Nothing {
             do_act(mut s, .Note)
             s.pen.write(.Caret { at, extend: false })
@@ -254,10 +254,11 @@ priv fn open_save(mut s: App, id: i64, grow: bool) {
     if at_once { s.opening += 1 }
     fresh_page(mut s)
     s.file = 0
-    // A film starts once its picture is in place. One that already plays on its card goes on from there.
-    s.film.from = if s.film.plays_on(id) { .Some(s.film.at) } else { .None }
-    s.film.over = true
-    s.film.waits = !at_once
+    // A film starts once its picture is in place. One that already plays on its card plays on while that grows.
+    if s.film.plays_on(id) { s.film.card = 0 } else {
+        s.film.over = true
+        s.film.waits = !at_once
+    }
 }
 
 /// Nothing is left of what was done on another save's page.
@@ -346,6 +347,7 @@ priv fn do_act(mut s: App, act: Act) needs { sql.Db, std.sys.Clock, std.sys.Fs, 
         }
         .Page => visit(item)
         .Copy => if item.source is .Link(url) { s.outgoing = url.clone() }
+        .CopyName => s.outgoing = name_for_agents(item)
         .Files => if s.shelf.cover(item) is .Some(file) { let _ = try ui.desktop.reveal_file(file) }
         .Capture => {
             s.problem = said(try s.shelf.retry(item.id), "It could not be captured again.")

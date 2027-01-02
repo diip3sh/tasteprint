@@ -10,6 +10,7 @@ const FILM_STRIP: f32 = 240.0
 const STRIP_GAP: f32 = 12.0
 /// How far the ring around the file on show reaches out of it.
 const STRIP_RING: f32 = 6.0
+const STRIP_CORNER: f32 = 6.0
 const UNDER: f32 = 18.0
 
 fn facts_id() -> ui.Id { library_id().child("facts") }
@@ -68,8 +69,8 @@ fn draw_growing(s: App, grown: f32, l: Look, mut v: ui.View<Msg>) {
     at_place(mut v, "growing", r) { mut v =>
         framed(mut v, "picture", ui.Size { w: r.w, h: r.h }, 8.0, l.line, l.raised) { mut v, fit =>
             draw_file(s, item, s.file, fit, 1.0, mut v)
-            // A film that played on its card grows with the frame it was at.
-            if s.film.on && s.film.frame() is .Some(frame) { v.image("frame", fit, frame) }
+            // A film that played on its card plays on while it grows.
+            if s.film.on { v.surface("film", FILM_SPOT, .Fixed(fit.w), .Fixed(fit.h)) }
             if s.open is .Some(_) { return }
             // The library shows the still of the first file, so on the way back that comes over what was on show.
             if s.film.on || s.file > 0 { draw_file(s, item, 0, fit, 1.0 - grown, mut v) }
@@ -91,7 +92,7 @@ priv fn draw_shown(s: App, item: library.Item, size: ui.Size, l: Look, mut v: ui
     framed(mut v, "picture", size, 8.0, l.line, l.raised) { mut v, fit =>
         draw_file(s, item, s.file, fit, 1.0, mut v)
         if !s.film.on { return }
-        if s.film.frame() is .Some(frame) { v.image("frame", fit, frame) }
+        v.surface("spot", FILM_SPOT, .Fixed(fit.w), .Fixed(fit.h))
         if !s.film.is_on() { return }
         v.col("film", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), align: .Center, justify: .Center }) { mut v =>
             v.on_click(.Play)
@@ -104,7 +105,7 @@ priv fn draw_shown(s: App, item: library.Item, size: ui.Size, l: Look, mut v: ui
 const PLAY_MARK: f32 = 44.0
 
 priv fn draw_play_mark(s: App, mut v: ui.View<Msg>) {
-    let round = v.style(ui.Style { bg: .Some(black(0.6)), radius: PLAY_MARK / 2.0 })
+    let round = v.style(raised(true, ui.Style { bg: .Some(black_on(0.6, !(s.pane is .None))), radius: PLAY_MARK / 2.0 }))
     // A triangle looks centred when it stands a little to the right.
     v.row("mark", ui.Box { w: .Fixed(PLAY_MARK), h: .Fixed(PLAY_MARK), align: .Center, justify: .Center, pad: ui.Insets { left: 2.0, top: 0.0, right: 0.0, bottom: 0.0 }, style: round }) { mut v =>
         if s.art is .Some(art) { v.image("play", ui.Size { w: icon_size(.Play), h: icon_size(.Play) }, art.icon(.Play, false)) }
@@ -238,11 +239,12 @@ priv fn draw_thumb(s: App, item: library.Item, thing: Thing, at: u64, x: f32, w:
                 } }
             } else { v.on_click(.File { at }) }
             v.describe(if on { ui.SELECTED } else { 0 }, if thing.film { "Film" } else { "Picture ${at + 1}" })
-            framed(mut v, "picture", ui.Size { w, h: STRIP }, 6.0, l.line, l.raised) { mut v, fit =>
+            framed(mut v, "picture", ui.Size { w, h: STRIP }, STRIP_CORNER, l.line, l.raised) { mut v, fit =>
                 if thing.frames.is_empty() {
                     if picture(s, item, thing.still, SMALL) is .Some(p) && p.image is .Some(image) { cover(mut v, "cover", fit, image, p.shape) }
                 } else { draw_frames(s, item, thing, fit, mut v) }
-                if on && s.film.is_on() && thing.seconds > 0.0 { draw_head((s.film.at / thing.seconds).to_f32() * w - 1.0, fit, mut v) }
+                // A thin line shows where the film is. macOS draws it, because it moves all the time.
+                if on && s.film.is_on() { v.surface("head", HEAD_SPOT, .Fixed(fit.w), .Fixed(fit.h)) }
             }
         }
     }
@@ -250,16 +252,6 @@ priv fn draw_thumb(s: App, item: library.Item, thing: Thing, at: u64, x: f32, w:
 
 /// How far along its time line a film is held.
 priv fn along(e: ui.DragEvent, x: f32, w: f32) -> f32 { ui.clamp01((e.x - WINDOW_EDGE - x) / w) }
-
-/// A thin line where the film is, with a dark edge so that it also shows on white.
-priv fn draw_head(x: f32, fit: ui.Size, mut v: ui.View<Msg>) {
-    v.row("head", ui.Box { w: .Fixed(fit.w), h: .Fixed(fit.h), pad: ui.Insets { left: std.num.clamp(x - 2.0, 0.0, fit.w - 4.0), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        let edge = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.79)), pad: ui.Insets.xy(1.0, 0.0) })
-        v.row("edge", ui.Box { w: .Fixed(4.0), h: .Fill, style: edge }) { mut v =>
-            v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)) }) })
-        }
-    }
-}
 
 /// The key frames of a film side by side, each as wide as the time it stands for.
 priv fn draw_frames(s: App, item: library.Item, thing: Thing, fit: ui.Size, mut v: ui.View<Msg>) {

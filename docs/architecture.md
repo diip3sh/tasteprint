@@ -28,7 +28,7 @@ such as a Raycast extension, only has to run `tasteprint save <link>`.
 | `library` | Records, search, the queue and the taste profile. Knows nothing of windows or web pages. |
 | `capture` | A link or image in, files and `Evidence` out. Builds the helper `tasteprint-page`. |
 | `reader` | A captured item in, a `Reading` out: heading, kind, tags, what to keep, what is wrong with the picture. |
-| `mac` | What `ui` does not have: menu bar item, Dock clicks, a window that closes, right clicks, clipboard text, dark mode, Reduce Motion, whether a window can be seen, whether the shortcut is free, and the frames of films and GIFs. |
+| `mac` | What `ui` does not have: menu bar item, Dock clicks, a window that closes, right clicks, clipboard text, dark mode, Reduce Motion, whether a window can be seen, whether the shortcut is free, and the layer over the window in which films and GIFs move. |
 | `tasteprint` | The app, the commands and the MCP server. |
 
 ## Who owns what
@@ -115,9 +115,15 @@ What needs a window or has to see what was drawn happens after each turn, in `af
 - **A film on a card starts when the pointer has rested on it for 150 ms.** `card_to_play` finds it, and `run_card` plays it
   in the player of the item page, which goes on from the same moment when the save is opened. When the pointer leaves, the
   player is dropped, so a still library costs the same with films in it as without.
-- **A film is played by AVFoundation**, which hands its frames to the graphics card. `run_film` compares what the user
-  asked for with what the player does. While one plays there is one turn for every frame of the screen, and none
-  otherwise. It pauses when the window is covered, and starts without sound.
+- **A film is played and shown by macOS**, in a layer of its own over the window (`mac.Pane`). The page or the card keeps
+  a place for it with `v.surface`, and `place_film` puts the layer there after each turn. So a film that plays costs the
+  app no turns: on a page there is one a second, for the time under it. `run_film` compares what the user asked for with
+  what the player does. It pauses when the window is covered, and starts without sound.
+- **What lies over a film has the `overlay` style.** That is the words and marks on its card, the play mark and the menus.
+  Nothing else shows above it. Over a film macOS mixes colours, and not the toolkit, so black has another alpha there
+  (`black_on`).
+- **After something was drawn while a film is on, the next turn comes at once.** Otherwise the film would stay where it was
+  until something else happened, such as the next scroll.
 - **Nothing moves after a key.** Pictures only grow after a click, and not at all with Reduce Motion.
 
 ## Asking a small model

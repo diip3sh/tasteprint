@@ -359,7 +359,7 @@ You never need the mouse.
 |---|---|
 | Anywhere on your Mac | ⌘⇧K save |
 | Library | arrows move · Return or Space opens · ⌘F or / searches · 0 shows all, 1 to 9 the kinds in order · ⌘V saves the copied link · ⌘+ ⌘− fewer or more columns |
-| Library and item | E note · C kind · T tags · O open page · ⌘C copy link · F show files · R capture again · ⌘⌫ delete · ⌘K menu |
+| Library and item | E note · C kind · T tags · O open page · ⌘C copy link · ⇧⌘C copy for Claude · F show files · R capture again · ⌘⌫ delete · ⌘K menu |
 | Item | J and K, or → and ←, next and previous save · ↓ and ↑ next and previous file · Esc back |
 | Film | Space plays and pauses · M sound · , and . previous and next key frame |
 | Bar | Return saves · ⌘Return saves and opens the library · ⌫ on an empty note gives you the link back · Esc closes |
@@ -381,26 +381,26 @@ Drawn with Blood 0.0.22 in a throwaway package outside the project, in a window 
 | SF in three weights | **Works.** Every width in the mock-ups now matches Blood's | [compared](proof/type-compared.png), [chosen](proof/type-chosen.png) |
 | Text that is too long | **The toolkit wraps text but does not add "…".** A short function of ours breaks the lines and adds it | [long text](proof/lines.png) |
 | The icons | **Blood cannot draw SVG files, and its icon function only takes SF Symbols, files and emoji.** One small picture holds all shapes and the app colours them. The result is within 5 steps out of 255 of the mock-ups | [icons](proof/icons.png) |
-| A film | **Works, inside our own drawing.** See below | [film](proof/film.png) |
+| A film | **Works, in a layer of macOS over our own drawing.** See below | [film](proof/film.png) |
 | A GIF that moves | **Works.** 2 to 4 ms for a frame, 8% of one core at 15 frames a second. Blood can read a GIF but keeps its pixels to itself, so macOS (ImageIO) reads it | [GIF](proof/gif.png) |
 | The bar's own window | **Works.** Outside the round corners it is fully clear | [bar](proof/bar.png) |
 | The caret | **Works.** Exactly `#6FA8F5` and `#1D5FC2` | [bar](proof/bar.png) |
-| The fade under the top bar | **Works,** also over a film that is playing | [fade](proof/fade.png) |
+| The fade under the top bar | **Works,** also over a film that is playing. macOS fades that one | [fade](proof/fade.png) |
 | Easing curves | **Work,** including one that overshoots and one with steps | [curves](proof/curves.png) |
 
-**The film.** AVFoundation plays the file and hands over each frame, and Blood draws that frame as a picture like any other. So corners, the fade, the menus and growing all work on it with nothing extra. A player of the Mac's own laid over the window would have needed its own clipping and would have covered our menus.
+**The film.** macOS plays the file in a layer of its own over the window (`AVPlayerLayer`), and the app only says where it goes. The layer has round corners and fades out under the top bar. It is in a view without a size, so every click still reaches our own drawing. What lies over a film, such as the words on a card and the menus, is drawn in the toolkit's second layer above it.
 
-| Measured with a film from a post on X, 1920 × 1080 at 60 a second, shown 756 pt wide | |
-|---|---|
-| Frames shown | 546 in 10 s, about 57 a second |
-| Cost | 18% of one core while playing, 3% while still. Decoding runs in a system process and is not in that number |
-| Memory | 93 MB for the whole test program, 85 MB without the film |
-| First frame | After 170 to 360 ms, then it stands still for about 0.3 s. You do not see either, because that frame is the still already on show |
-| Going round | No gap: never more than 40 ms between two frames |
-| Scrolling and resizing | Keeps playing, 45 frames a second while a picture was also saved every 0.4 s |
-| Growing from the library | It grows as the still, 240 ms, and starts to move once it is there |
+Before, AVFoundation handed each frame to Blood, which drew it like any other picture. Everything worked on it with nothing extra, but each frame meant drawing the whole window again. And the toolkit stopped waking the app for every frame of the screen, so most frames were never drawn.
 
-This was measured in a window that is never on screen, so how evenly the frames land on a real display still has to be seen.
+| Measured in the real window, 1120 × 760 at 60 a second | Before | Now |
+|---|---|---|
+| New pictures a second, two films of 60 | 7 to 15 | 54 to 60 |
+| New pictures a second, a film of 25 | 11 to 12 | 25 |
+| Work on the app's main thread for each of them, beyond a still library | 2.2 to 3.5 ms | under 0.1 ms |
+| Drawings of the whole window, a second | 5 to 18 | 2 |
+| The same for a GIF of 20 a second | | 20 new pictures, each 5 to 6 ms to read |
+
+The window was almost completely beside the screen during this. Each drawing of the app reached the display at the first refresh after it was sent, and the film is moved 0.2 ms after that, so the two stay together while you scroll.
 
 **What the build needs to know**
 
@@ -409,8 +409,8 @@ This was measured in a window that is never on screen, so how evenly the frames 
 - **Edge of a picture.** A box in the line colour with corner 8, and the picture 1 pt inside it with corner 7 and `clip_children`. A border drawn over the picture leaves a pale fringe at the corners.
 - **Icons.** [mock/icons/icons.png](mock/icons/icons.png) holds them side by side in cells of 56 × 56 pixels. Red is the full part and green the lighter part. For each theme make two pictures of each icon, in second and in text, with alpha = red + green × light × (1 − red), and send them with `upload_image`. `light` is 0.26 in dark and 0.64 in light, which looks like the set's 50%.
 - **Dots.** Also a picture made in memory, replaced once a second while capturing.
-- **Film.** `AVQueuePlayer` with `AVPlayerLooper`. The looper makes its copies of the film a moment later, so add an `AVPlayerItemVideoOutput` to each once the player is ready, then seek to `at` and play. For each new frame: `bind_external(slot, .PixelBuffer, …)`, release it, **and ask for a redraw**, because a new frame in the slot does not cause one. Ask for frames in the size they are shown. Switch off `preventsDisplaySleepDuringVideoPlayback`, or the Mac never sleeps on an open save.
-- **GIF.** Three `IOSurface`s take turns, so the one on show is never the one being drawn. Frames under 20 ms last 100 ms, as in browsers.
+- **Film.** `AVQueuePlayer` with `AVPlayerLooper`, shown by an `AVPlayerLayer`. The looper makes its copies of the film a moment later, so add an `AVPlayerItemVideoOutput` without any wishes to each once the player is ready, then seek to `at` and play. The output only tells when the frame that was asked for is there, because `currentTime` jumps to the goal at once. Put the layer where `scene.surface(slot)` says, **right after the toolkit has drawn and not a turn later**. Switch off `preventsDisplaySleepDuringVideoPlayback`, or the Mac never sleeps on an open save.
+- **GIF.** Three `IOSurface`s take turns, so the one on show is never the one being drawn. The layer takes them as its `contents`. Frames under 20 ms last 100 ms, as in browsers. Count from when a frame was due and not from when it was drawn, or the GIF runs slow.
 
 **Limits I designed round.** Right-clicks do not reach the app, so there are no right-click menus and … or ⌘K does that job. Shadows can only be black.
 
