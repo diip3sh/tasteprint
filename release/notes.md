@@ -1,12 +1,12 @@
-**Smooth videos, better labels for them, and suggested notes**
-- Videos play at their own speed, up to 60 frames a second, and stay smooth while you scroll.
-- "Copy for Claude" in the menu of a save, or ⇧⌘C. Paste it in a chat, and Claude looks at that save and no other.
-- Headings and tags of a video now come from all its key frames, not only the first. A direct link to a video is no longer called "File on …".
-- Until you write a note, Tasteprint suggests one. Press Tab to keep it, or type your own. Claude is told which notes you wrote and which you only accepted.
-- A page that is being captured can no longer open other apps on your Mac.
-- When Claude saves a link that you already have, your note stays as it is.
+**Similar saves side by side, and Claude finds more of what you saved**
+- Right-click a save and choose Show similar, or press S. The saves most like it open at the right, the closest first. Right-click one of those to go on from there. It all happens on your Mac.
+- Claude and other agents find far more. They get every save that fits some of their words, the best first, and not only saves that have every word.
+- Headings, kinds and tags of new saves are more accurate.
+- A Pinterest save no longer takes in other people's pins from the same page.
+- Fixed: after you closed a right-click menu, a key such as E or ⌘⌫ could act on that save and not on the one you had chosen.
 
-Saves you already have keep their headings. To get a new one, open the save, press ⌘K and choose Read again.
+A Pinterest save from before may still show someone else's pin. Open it and press R to capture it again.
+Agents that are already running get the new search once you restart them.
 
 Install: `brew install --cask @OWNER@/tap/tasteprint`
 Update: `brew update && brew upgrade --cask tasteprint`
