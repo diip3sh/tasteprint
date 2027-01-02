@@ -64,8 +64,8 @@ pub struct Facets { pub kinds: Vec<Count> = [], pub tags: Vec<Count> = [] }
 pub struct Page {
     pub source: Source
     pub evidence: Evidence
-    /// The picture that stands for it, if it has one.
-    pub picture: Option<str>
+    /// What to look at: the picture that stands for it, or every frame of a video. Empty when it has neither.
+    pub pictures: Vec<str>
 }
 
 @derive(Eq, Show)
@@ -110,7 +110,7 @@ pub fn Library.read_next(l: Library, read: Page -> Answer) -> Turn
     let .Some(claim) = claimed else { return .Nothing }
     let id = claim.item
     let item = l.get(id)?
-    let answer = read(Page { source: item.source.clone(), evidence: item.evidence.clone(), picture: l.cover(item) })
+    let answer = read(Page { source: item.source.clone(), evidence: item.evidence.clone(), pictures: l.frames(item) })
     // A capture that finished meanwhile has dropped the claim, and then this answer is about old files.
     match move answer {
         .Read(r) => {

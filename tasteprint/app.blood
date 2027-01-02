@@ -77,6 +77,8 @@ pub enum Msg {
     /// The note is clicked at this byte, to change it.
     Write { at: u64 }
     Pen { act: PenAct }
+    /// What the model guessed becomes the note, or its beginning while the user writes one.
+    Agree
     Blink
     TagsText { text: str }
     /// Keeps what was typed, or puts back what was there.

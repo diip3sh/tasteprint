@@ -13,6 +13,16 @@ fn name_of(item: library.Item) -> str {
     if item.evidence.title.is_empty() { address(item) } else { item.evidence.title.clone() }
 }
 
+/// What the model on this Mac would note about it, until there is a note. A picture with something wrong may be of
+/// something else.
+fn guess(item: library.Item) -> str {
+    if !item.note.is_empty() || !settled(item) { return "" }
+    if item.read() is .Some(r) && r.fault.is_empty() { r.keep.clone() } else { "" }
+}
+
+/// The note that would not be the user's own words: the guess, or the one they agreed with before.
+fn not_theirs(item: library.Item) -> str { if item.guessed { item.note.clone() } else { guess(item) } }
+
 /// What to paste to an agent, so that it gets this save and no other. The number is what it asks for, and the name is
 /// for who reads it later.
 fn name_for_agents(item: library.Item) -> str {
@@ -63,7 +73,7 @@ fn when(then: std.time.DateTime, now: std.time.DateTime) -> When {
 /// The two texts on a picture, or on the card of a save without one.
 pub struct Caption {
     first: str
-    /// The first line is the user's note.
+    /// The first line is what the user wrote.
     yours: bool
     second: str
     /// The second line says less than a heading does.
@@ -72,21 +82,22 @@ pub struct Caption {
 
 /// `waited` is how long it has been capturing, and `day` when it was saved.
 fn caption(item: library.Item, waited: u64, day: str, query: str) -> Caption {
-    let yours = !item.note.is_empty()
-    let first = if yours { item.note.clone() } else if has_picture(item) { name_of(item) } else { address(item) }
+    let noted = !item.note.is_empty()
+    let yours = noted && !item.guessed
+    let first = if noted { item.note.clone() } else if has_picture(item) { name_of(item) } else { address(item) }
     match item.state {
         .Queued => return Caption { first, yours, second: "Waiting its turn", quiet: true }
         .Capturing => return Caption { first, yours, second: "Capturing, $waited s", quiet: true }
-        .Failed(_) => if !has_picture(item) { return Caption { first, yours, second: if yours { address(item) } else { day.clone() }, quiet: !yours } }
+        .Failed(_) => if !has_picture(item) { return Caption { first, yours, second: if noted { address(item) } else { day.clone() }, quiet: !noted } }
         .Ready => {}
     }
-    let second = if yours { name_of(item) } else {
+    let second = if noted { name_of(item) } else {
         let tags = item.all_tags()
         tags.truncate(3)
         if tags.is_empty() { day.clone() } else { std.text.join(tags, ", ") }
     }
     if matched(item, query, "$first $second") is .Some(found) { return Caption { first, yours, second: found, quiet: true } }
-    Caption { first, yours, second, quiet: !yours }
+    Caption { first, yours, second, quiet: !noted }
 }
 
 /// What a screen reader says about a card: what stands on it, and what can only be seen.

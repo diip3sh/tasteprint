@@ -466,6 +466,99 @@ priv fn write_note(shelf: library.Library)
     assert s.items[2].note == "the nav!"
 }
 
+test "a guess is offered where the note goes, and is never taken for the user's words" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            let id = shelf.add_link("example.com/prices", "")?.id()
+            let _ = shelf.run_next({ _ => .Ok(library.Evidence { title: "Prices", text: "words" }) })?
+            let _ = shelf.read_next({ _ => .Read(library.Reading { heading: "Pricing", kind: "website", keep: GUESS }) })?
+            offer_note(shelf, id)?
+        }
+    }
+}
+
+const GUESS: str = "The price in large thin figures, with the currency small beside it"
+
+priv fn offer_note(shelf: library.Library, id: i64)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } fails { sql.Error, library.Error } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+    // In the library it changes nothing.
+    press(mut r, .Library, ui.engine.EV_KEY, TAB)
+    turn(mut r, mut s)
+    assert shelf.get(id)?.note == ""
+    tell(mut r, mut s, .Open { id, grow: false })
+    let offer = about_id().child("offer")
+    let .Some(before) = place_on_screen(mut r, offer) else { return assert false }
+
+    // Looking at it and leaving keeps nothing, and neither does beginning to write.
+    write(mut r, .Library, "e")
+    turn(mut r, mut s)
+    assert s.editing is .Note && s.pen.text.is_empty()
+    press(mut r, .Library, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert s.editing is .Nothing && shelf.get(id)?.note == ""
+
+    // Typing takes its place, and what stands below it does not move.
+    write(mut r, .Library, "e")
+    turn(mut r, mut s)
+    write(mut r, .Library, "mine")
+    turn(mut r, mut s)
+    assert place_on_screen(mut r, offer) == .Some(before)
+    press(mut r, .Library, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert shelf.get(id)?.note == "mine" && !shelf.get(id)?.guessed
+    assert place_on_screen(mut r, offer) is .None
+    shelf.set_note(id, "")?
+    tell(mut r, mut s, .Tick)
+
+    // Tab agrees with it, and is the toolkit's own key again after that.
+    press(mut r, .Library, ui.engine.EV_KEY, TAB)
+    turn(mut r, mut s)
+    assert s.editing is .Nothing && shelf.get(id)?.note == GUESS && shelf.get(id)?.guessed
+    press(mut r, .Library, ui.engine.EV_KEY, TAB)
+    turn(mut r, mut s)
+    assert shelf.get(id)?.note == GUESS && place_on_screen(mut r, offer) is .None
+    // Opening it and leaving it as it was does not make it theirs. A change does.
+    write(mut r, .Library, "e")
+    turn(mut r, mut s)
+    press(mut r, .Library, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert shelf.get(id)?.guessed
+    write(mut r, .Library, "e")
+    turn(mut r, mut s)
+    write(mut r, .Library, "!")
+    press(mut r, .Library, ui.engine.EV_KEY, ENTER)
+    turn(mut r, mut s)
+    assert shelf.get(id)?.note == "$GUESS!" && !shelf.get(id)?.guessed
+    shelf.set_note(id, "")?
+    tell(mut r, mut s, .Tick)
+
+    // While writing, Tab only fills it in.
+    write(mut r, .Library, "e")
+    turn(mut r, mut s)
+    press(mut r, .Library, ui.engine.EV_KEY, TAB)
+    turn(mut r, mut s)
+    assert s.editing is .Note && s.pen.text == GUESS && shelf.get(id)?.note == ""
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    assert s.editing is .Nothing && shelf.get(id)?.note == ""
+    // With the mouse.
+    click(mut r, before.x + 10.0, before.y + 10.0)
+    turn(mut r, mut s)
+    assert shelf.get(id)?.note == GUESS && shelf.get(id)?.guessed
+}
+
 test "the menu opens on the save under the pointer" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
         let folder = std.r#test.TempDir.new()?
@@ -655,6 +748,7 @@ priv fn wait_until(mut r: ui.app.Runner<Win, Msg>, mut s: App, done: |App| -> bo
     false
 }
 
+const TAB: i32 = 9
 const SPACE: i32 = 32
 const ENTER: i32 = 13
 const ESCAPE: i32 = 27

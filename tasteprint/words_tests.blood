@@ -61,6 +61,27 @@ test "the note comes first, then what it is" {
     assert caption(item, 0, "Today", "").second == "zine"
 }
 
+test "a guess is only offered when it is about what was saved, and there is no note" {
+    let item = save_of("", "https://a.com/pricing")
+    assert guess(item) == ""
+    let read = library.Reading { heading: "Three plans", keep: "The plan names in small caps" }
+    item.reading = .Done(read.clone())
+    assert guess(item) == "The plan names in small caps"
+    item.reading = .Done(library.Reading { fault: "A cookie notice covers part of the page.", ..read.clone() })
+    assert guess(item) == ""
+    item.reading = .Done(read)
+    item.state = .Capturing
+    assert guess(item) == ""
+    item.state = .Ready
+    item.note = "mine"
+    assert guess(item) == "" && not_theirs(item) == ""
+    // Agreed with, it leads the card like a note does, but not as the user's words.
+    item.note = "The plan names in small caps"
+    item.guessed = true
+    let c = caption(item, 0, "Today", "")
+    assert c.first == item.note && !c.yours && c.second == "Three plans" && !c.quiet
+}
+
 test "what is copied for an agent names one save" {
     let item = save_of("", "https://a.com/pricing")
     item.id = 23

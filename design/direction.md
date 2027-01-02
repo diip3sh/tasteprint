@@ -38,7 +38,7 @@ The left column is what they wrote. The right column is mine, not theirs.
 
 It comes from what you have already saved, and both parts have a job.
 
-1. **Bold means you wrote it.** Your note is the only semibold text in the app. Whatever a page, the app or the model wrote is regular and dimmer. You can tell your words from the rest without a label.
+1. **Bold means you wrote it.** Your note is the only semibold text in the app. Whatever a page, the app or the model wrote is regular and dimmer. A suggestion you agreed with is as bright as a note and still regular. You can tell your words from the rest without a label.
 2. **Dither means not finished yet.** Dots appear while a page is being captured, and give way to the picture. The empty library has a popsicle made of the same dots. They appear nowhere else.
 
 ---
@@ -222,10 +222,10 @@ The words: Websites, Galleries, Apps, Components, Motion, Type, Brands, Graphics
 | Open page | The most likely next step | SF 13, second, then the arrow on its disc. Both are one button | Hover: the disc one step stronger, the words in text |
 | … | Keeps rare actions off the screen | 28 round, disc | Hover and open: one step stronger |
 | Picture | The item | At most 756 wide and never cropped, centred, corner 8. See [Several files](#several-files) for more than one, and for films | |
-| Note | Your words lead the column | 22 / 28 semibold. Click or press E to edit in place. The text does not move and no box appears, only the caret | None: "What do you like about it?", 22 regular, third, in the same place |
+| Note | Your words lead the column | 22 / 28 semibold. Click or press E to edit in place. The text does not move and no box appears, only the caret | None: the suggestion, or without one "What do you like about it?", regular, third, in the same place. See [The suggested note](#the-suggested-note) |
 | Heading | What it is, in a few words | 15 / 20, second, up to 3 lines. Once there is a heading, the page's own title is not shown | None: the page's own title, else the address |
 | Kind, From, By, Saved, Tags | Facts you look up. The site is here and not in the library. By is who made it, when the source says so | Label 64 wide, 12, third. Value 13, second. Rows 24 high. Tags are the agent's, then the reading's | No kind: "Choose a kind". No tags: "Add a tag". Both at third, so nothing moves when they arrive. See [Correcting it](#correcting-it) |
-| One paragraph | What to take from it | "What your agent saw" if an agent wrote one, else "Worth keeping". Label 12, third. Text 13, second, up to 6 lines, then "More" | See the next table |
+| One paragraph | What to take from it | "What your agent saw" if an agent wrote one, else "Worth keeping", unless the same words already stand above as the suggestion or the note. Label 12, third. Text 13, second, up to 6 lines, then "More" | See the next table |
 | Colours | Proportion first, then the codes | Strip 36 high, corner 8, widths by share. Codes under it in SF Mono 12. Colours under 1% are left out | Click a code to copy it: it reads "Copied" for 1 s |
 | Type | Families and sizes | Rows 22 high, share at the right | |
 | Corners | Drawn at real size, because "28" means little until you see it | 32 × 32 corner, 1.5 pt line, number below | |
@@ -262,6 +262,20 @@ One picture is on show. The rest wait in a strip at the bottom left: [website](s
 | Reduce Motion | It waits, paused, with the play mark |
 
 **A GIF** plays by itself and round again, silent, with no time and nothing to press. With Reduce Motion it shows its still.
+
+### The suggested note
+
+Most saves never get a note, and the note is what an agent trusts most. So what the model would keep stands where yours goes, until you write one.
+
+| State | What you see |
+|---|---|
+| Suggested | The sentence in regular, third. Under it a **tab** key cap and "Keep this, or write your own", 12, third |
+| You begin to write | The same, with the caret before it. The first letter replaces it, semibold. Its lines stay free, so nothing below moves |
+| Tab | It is kept: regular, text level. While you write, Tab fills it in, so you can change it first |
+| You change it | Semibold from the first changed letter, because now you wrote it |
+| You ignore it | Nothing is saved |
+
+There is no suggestion when the picture shows a login form or a cookie notice, because then it would be about that. Tab moves between buttons everywhere else, and here again once there is a note.
 
 ### Correcting it
 
@@ -360,7 +374,7 @@ You never need the mouse.
 | Anywhere on your Mac | ⌘⇧K save |
 | Library | arrows move · Return or Space opens · ⌘F or / searches · 0 shows all, 1 to 9 the kinds in order · ⌘V saves the copied link · ⌘+ ⌘− fewer or more columns |
 | Library and item | E note · C kind · T tags · O open page · ⌘C copy link · ⇧⌘C copy for Claude · F show files · R capture again · ⌘⌫ delete · ⌘K menu |
-| Item | J and K, or → and ←, next and previous save · ↓ and ↑ next and previous file · Esc back |
+| Item | Tab keeps the suggested note · J and K, or → and ←, next and previous save · ↓ and ↑ next and previous file · Esc back |
 | Film | Space plays and pauses · M sound · , and . previous and next key frame |
 | Bar | Return saves · ⌘Return saves and opens the library · ⌫ on an empty note gives you the link back · Esc closes |
 

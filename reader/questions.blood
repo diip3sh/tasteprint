@@ -112,9 +112,12 @@ priv fn put_to_model(tag: str) -> str {
 }
 
 /// Saying first what is there keeps the advice about this picture. Without the tags in sight, it does not invent parts.
+/// Asked why as well, it puts the reasons there and not in the advice, where they are always the same. An example of a
+/// good answer here comes back as the answer.
 priv fn keep_question() -> Question {
     ask_for("You are a senior designer who notes what to borrow from a reference.", [
-        ("seen", text("The largest things in the picture: their colour, size and place"))
-        ("keep", text("What to borrow from it and why that works, in one or two short sentences. No praise"))
+        ("seen", text("The three largest things in the picture, in a few words each"))
+        ("keep", text("What to borrow from it: the part, and how it looks. One short sentence, no praise"))
+        ("why", text("Why that works, in a few words"))
     ])
 }

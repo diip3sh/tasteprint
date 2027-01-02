@@ -35,8 +35,10 @@ pub enum State { Queued, Capturing, Ready, Failed(str) }
 pub struct Item {
     pub id: i64
     pub source: Source
-    /// Why the user saved it. Only the user writes this.
+    /// Why the user saved it. Only the user writes this, or agrees with a guess.
     pub note: str
+    /// The note is a guess of the model on this Mac that the user took over word for word.
+    pub guessed: bool = false
     /// Written by an agent.
     pub tags: Vec<str>
     /// Written by an agent.
@@ -92,6 +94,7 @@ priv struct Row {
     id: i64
     url: Option<str>
     note: str
+    guessed: bool
     tags: str
     description: str
     created_at: i64
@@ -115,6 +118,7 @@ priv fn Row.into_item(row: Row) -> Item {
         id: row.id
         source: match row.url { .Some(url) => .Link(url.clone()), .None => .Image }
         note: row.note.clone()
+        guessed: row.guessed
         tags: words_of(row.tags)
         description: row.description.clone()
         created_at: row.created_at
@@ -226,6 +230,24 @@ SELECT items.id, items.url, items.note, items.tags, items.description, items.cre
        coalesce(corrections.tags, items.tags || ' ' || coalesce(readings.tags, '')) AS every_tag
 FROM items LEFT JOIN readings ON readings.item = items.id LEFT JOIN corrections ON corrections.item = items.id;
 "
+    }, sql.Migration {
+        version: 4
+        name: "guessed notes"
+        up: r"
+ALTER TABLE items ADD COLUMN guessed INTEGER NOT NULL DEFAULT 0;
+DROP VIEW shelf;
+CREATE VIEW shelf AS
+SELECT items.id, items.url, items.note, items.guessed, items.tags, items.description, items.created_at, items.state,
+       items.error, items.claims, items.evidence,
+       coalesce(readings.state, 'waiting') AS read_state, coalesce(readings.error, '') AS read_error,
+       coalesce(readings.heading, '') AS heading, coalesce(readings.kind, '') AS read_kind,
+       coalesce(readings.tags, '') AS read_tags, coalesce(readings.keep, '') AS keep,
+       coalesce(readings.fault, '') AS fault,
+       corrections.kind AS own_kind, corrections.tags AS own_tags,
+       coalesce(corrections.kind, readings.kind, '') AS kind,
+       coalesce(corrections.tags, items.tags || ' ' || coalesce(readings.tags, '')) AS every_tag
+FROM items LEFT JOIN readings ON readings.item = items.id LEFT JOIN corrections ON corrections.item = items.id;
+"
     }]
 }
 
@@ -245,6 +267,18 @@ pub fn Library.cover(l: Library, item: Item) -> Option<str> {
 pub fn Library.pictures(l: Library, item: Item) -> Vec<str> {
     if item.evidence.media.is_empty() { return [l.shot(item.id, index) for index in 0..item.evidence.shots] }
     [l.file(item.id, media.still) for media in item.evidence.media]
+}
+/// What tells someone who never saw an item what it is: its cover, or every frame there is of a video, in the order
+/// they are played.
+pub fn Library.frames(l: Library, item: Item) -> Vec<str> {
+    let media = item.evidence.media
+    // A video of which only stills could be had, such as one on YouTube, lists them in order.
+    let all = item.evidence.form == "video"
+    if media.is_empty() || !(all || media[0].kind == "video") { return if l.cover(item) is .Some(cover) { [cover.clone()] } else { [] } }
+    let film = media[0].file
+    let frames = [m.clone() for m in media if all || m.file == film || m.frame_of == film]
+    frames.sort_by { a, b => (a.at * 1000.0).to_i64().cmp((b.at * 1000.0).to_i64()) }
+    [l.file(item.id, m.still) for m in frames]
 }
 pub fn Library.taste_path(l: Library) -> str { "${l.root}/taste.md" }
 priv fn Library.original(l: Library, id: i64) -> str { "${l.item_dir(id)}/original" }
@@ -383,14 +417,15 @@ priv fn matching(expressions: Vec<str>, words: Vec<str>, limit: i64, only: Filte
 }
 
 /// How well an item fits. The user's note and tags outrank an agent's words however many of those match, and an
-/// agent's outrank the reading's and the page's. A match only in the page's own text counts for nothing.
+/// agent's outrank the reading's and the page's. A guess the user took over comes right after their own words.
+/// A match only in the page's own text counts for nothing.
 priv fn relevance(item: Item, words: Vec<str>) -> i64 {
     let r = item.read() ?? Reading {}
     let e = item.evidence
     let agents = if item.own_tags is .Some(_) { [] } else { item.tags.clone() }
     let read = if item.own_tags is .Some(_) { [] } else { r.tags.clone() }
     let fields: Vec<(str, i64)> = [
-        (item.note.clone(), 10_000)
+        (item.note.clone(), if item.guessed { 1_000 } else { 10_000 })
         (std.text.join(item.own_tags ?? [], " "), 9_000)
         (std.text.join(agents, " "), 200)
         (item.description.clone(), 150)
@@ -427,8 +462,19 @@ priv fn stem(word: str) -> str {
 }
 
 pub fn Library.set_note(l: Library, id: i64, note: str) needs { sql.Db } fails { sql.Error, Error } {
+    l.write_note(id, note, false)?
+}
+
+/// The same when the user takes over what the reading says is worth keeping. They agreed with it and did not write it,
+/// so it counts for less than a note of theirs, until they change a word.
+pub fn Library.accept_note(l: Library, id: i64, note: str) needs { sql.Db } fails { sql.Error, Error } {
+    l.write_note(id, note, true)?
+}
+
+priv fn Library.write_note(l: Library, id: i64, note: str, guessed: bool) needs { sql.Db } fails { sql.Error, Error } {
     let text = note.trim()
-    found(id, sql"UPDATE items SET note = $text WHERE id = $id".exec()?)?
+    let agreed = guessed && !text.is_empty()
+    found(id, sql"UPDATE items SET note = $text, guessed = $agreed WHERE id = $id".exec()?)?
     reindex(l, id)?
 }
 

@@ -6,7 +6,7 @@ When you design or build an interface for this user, call get_taste_profile firs
 
 The user can copy the name of one item in the app, such as: Tasteprint save 23 (“A calm pricing table”). That is item 23. Call get_item with that id first, and take it as the reference they mean.
 
-The user's own words and notes outrank everything else here, and so do `tags` when `tags_from` is `user`. Otherwise `tags` and `description` come next, which an agent wrote after looking. `heading`, `kind`, `auto_tags` and `keep` come from a small model on the user's Mac, unless the user corrected the kind: good for finding things, but trust the picture over them. Several pictures can belong to one video: the text before each picture says whether it is a still or a key frame, of which file and at what second. Together they show how one design moves. `capture` says whether the picture shows the design at all. When it is not `sound`, do not judge the design by the picture.
+The user's own words and notes outrank everything else here, and so do `tags` when `tags_from` is `user`. A note whose `note_from` is `accepted`, and every one in `accepted_notes`, is different: a small model wrote it and the user only agreed. It shows what they like about the item, but it counts for less than words of their own, and do not quote it as theirs. Otherwise `tags` and `description` come next, which an agent wrote after looking. `heading`, `kind`, `auto_tags` and `keep` come from a small model on the user's Mac, unless the user corrected the kind: good for finding things, but trust the picture over them. Several pictures can belong to one video: the text before each picture says whether it is a still or a key frame, of which file and at what second. Together they show how one design moves. `capture` says whether the picture shows the design at all. When it is not `sound`, do not judge the design by the picture.
 
 After you have looked at an item without `tags`, call annotate_item so it can be found by what it looks like. Use the tags that already exist where they fit."
 
@@ -23,6 +23,8 @@ priv struct Card {
     title: str
     url: str
     note: str
+    /// `user`, or `accepted` for a guess of the model that the user agreed with. Empty without a note.
+    note_from: str
     tags: Vec<str>
     /// `user` or `agent`. Empty without tags.
     tags_from: str
@@ -70,6 +72,7 @@ priv fn card(item: library.Item) -> Card {
         title: if item.evidence.title.is_empty() { item.title() } else { item.evidence.title.clone() }
         url: match item.source { .Link(url) => url.clone(), .Image => "" }
         note: item.note.clone()
+        note_from: if item.note.is_empty() { "" } else if item.guessed { "accepted" } else { "user" }
         tags: if item.own_tags is .Some(own) { own.clone() } else { item.tags.clone() }
         tags_from: if item.own_tags is .Some(_) { "user" } else if item.tags.is_empty() { "" } else { "agent" }
         description: item.description.clone()
@@ -95,7 +98,7 @@ priv fn card(item: library.Item) -> Card {
 priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
     let reads = mcp.Tool.Annotations { read_only_hint: .Some(true), open_world_hint: .Some(false) }
     mcp.Catalog.new(tools: [
-        mcp.Tool.new("get_taste_profile", "The user's taste: their own words, their recent notes, the fonts, radii, durations and easings that recur across what they saved, and every kind and tag with how many items have it. Call it before designing anything for them.", mcp.Schema.empty_object())
+        mcp.Tool.new("get_taste_profile", "The user's taste: their own words, their recent notes, the suggested notes they accepted, the fonts, radii, durations and easings that recur across what they saved, and every kind and tag with how many items have it. Call it before designing anything for them.", mcp.Schema.empty_object())
             .with_annotations(reads.clone())
         mcp.Tool.new("search_library", "Finds saved references. Searches notes, tags, headings, titles, descriptions, links, fonts and page text. An empty query lists the newest. `kind` and `tags` only let through items that have them.", mcp.Schema.parse(search_schema())?)
             .with_annotations(reads.clone())

@@ -37,3 +37,15 @@ test "an agent sees the user's kind and tags in place of the model's" {
         assert after.kind == "brand" && after.tags == ["zine"] && after.tags_from == "user" && after.auto_tags.is_empty()
     }
 }
+
+test "an agent can tell a note that the user wrote from a guess they agreed with" {
+    let shelf = library.Library { root: "/library" }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: library.migrations()) } {
+        let id = shelf.add_link("example.com/a", "")?.id()
+        assert card(shelf.get(id)?).note_from == ""
+        shelf.accept_note(id, "one stroke")?
+        assert card(shelf.get(id)?).note == "one stroke" && card(shelf.get(id)?).note_from == "accepted"
+        shelf.set_note(id, "the stroke")?
+        assert card(shelf.get(id)?).note_from == "user"
+    }
+}

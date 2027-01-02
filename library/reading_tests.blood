@@ -200,13 +200,39 @@ test "a kind and tags the user sets win, and stay through reading and capturing 
     }
 }
 
+test "a guess that the user took over is not taken for their own words" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let agreed = capture("example.com/a", "A")?
+        let wrote = capture("example.com/b", "B")?
+        shelf().accept_note(agreed, " One stroke width. ")?
+        shelf().set_note(wrote, "the stroke")?
+        assert shelf().get(agreed)?.note == "One stroke width." && shelf().get(agreed)?.guessed && !shelf().get(wrote)?.guessed
+        // What they wrote comes first, also when more words match the guess.
+        assert [item.id for item in shelf().search("stroke width", 10)?] == [agreed]
+        assert [item.id for item in shelf().search("stroke", 10)?] == [wrote, agreed]
+        let profile = shelf().profile()?
+        assert profile.notes == [Note { id: wrote, note: "the stroke" }]
+        assert profile.accepted_notes == [Note { id: agreed, note: "One stroke width." }]
+        // Reading and capturing again leave it alone, and a word of theirs makes it theirs.
+        shelf().read_again(agreed)?
+        assert shelf().get(agreed)?.guessed
+        let _ = shelf().add_link("example.com/a", "and the corners")?
+        assert shelf().get(agreed)?.note == "One stroke width.\nand the corners" && !shelf().get(agreed)?.guessed
+        // Nothing is nobody's.
+        shelf().accept_note(wrote, "  ")?
+        assert !shelf().get(wrote)?.guessed
+        let missing: Option<()> = try shelf().accept_note(99, "x")
+        assert missing is .None
+    }
+}
+
 test "a library from before corrections keeps its readings" {
     let old = migrations()
     old.truncate(2)
     provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: old) } {
         let _ = sql"INSERT INTO items (note, tags, created_at, state, claims, evidence) VALUES ('mine', 'calm', 7, 'ready', 1, '{}')".exec()?
         let _ = sql"INSERT INTO readings (item, capture, state, claimed_at, kind, tags) VALUES (1, 1, 'done', 7, 'tool', 'dark')".exec()?
-        assert sql.migrate(migrations())? == 1
+        assert sql.migrate(migrations())? == 2
         let item = shelf().get(1)?
         assert item.note == "mine"
         assert item.kind() == "tool"
@@ -223,7 +249,7 @@ test "a library from before readings keeps everything and is read" {
                             '{\"title\":\"Linear\",\"shots\":2}')".exec()?
         let _ = sql"INSERT INTO items (url, note, created_at, state, error, claims)
                     VALUES ('https://example.com/', '', 8, 'failed', 'offline', 1)".exec()?
-        assert sql.migrate(migrations())? == 2
+        assert sql.migrate(migrations())? == 3
         assert sql.migrate(migrations())? == 0
         let items = shelf().search("", 10)?
         assert items.len() == 2
@@ -236,20 +262,20 @@ test "a library from before readings keeps everything and is read" {
         // Only what was captured can be read.
         assert unread()? == 1
         assert shelf().read_next({ page =>
-            if page.picture == .Some(shelf().shot(1, 0)) { .Read(icons()) } else { .Failed("no picture") }
+            if page.pictures == [shelf().shot(1, 0)] { .Read(icons()) } else { .Failed("no picture") }
         })? == .Read(1)
         assert shelf().get(1)?.title() == "Icon library with MCP server"
         assert shelf().search("stroke", 10)?.len() == 1
     }
 }
 
-test "a post with a video lists each picture once, and the model gets a still" {
+test "a post with a video lists each picture once, and the model gets its frames as they are played" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
         let post = Evidence {
             title: "Icon library", form: "post", shots: 3
             media: [
-                Media { file: "media-0.mp4", kind: "video", still: "media-1.jpg", seconds: 15.0, at: 4.4 }
-                Media { file: "media-2.jpg", kind: "image", still: "media-2.jpg", at: 8.1, frame_of: "media-0.mp4" }
+                Media { file: "media-0.mp4", kind: "video", still: "media-1.jpg", seconds: 15.0, at: 8.1 }
+                Media { file: "media-2.jpg", kind: "image", still: "media-2.jpg", at: 4.4, frame_of: "media-0.mp4" }
                 Media { file: "media-3.jpg", kind: "image", still: "media-3.jpg" }
             ]
         }
@@ -263,10 +289,17 @@ test "a post with a video lists each picture once, and the model gets a still" {
         let folder = shelf().item_dir(id)
         assert shelf().pictures(shelf().get(id)?) == ["$folder/media-1.jpg", "$folder/media-2.jpg", "$folder/media-3.jpg"]
         assert shelf().cover(shelf().get(id)?) == .Some("$folder/media-1.jpg")
-        let _ = shelf().read_next({ page => if page.picture == .Some("$folder/media-1.jpg") { .Read(icons()) } else { .Failed("not a still") } })?
+        let _ = shelf().read_next({ page => if page.pictures == ["$folder/media-2.jpg", "$folder/media-1.jpg"] { .Read(icons()) } else { .Failed("not the video") } })?
         assert shelf().get(id)?.reading is .Done(_)
         // Captures from before `media` only have shots.
         let old = Item { evidence: Evidence { shots: 2 }, ..shelf().get(id)? }
         assert shelf().pictures(old) == ["$folder/shot-0.jpg", "$folder/shot-1.jpg"]
+        assert shelf().frames(old) == ["$folder/shot-0.jpg"]
+        // Of several pictures the first one stands for the rest, unless they are all that could be had of a video.
+        let stills = [Media { file: "media-$n.jpg", kind: "image", still: "media-$n.jpg" } for n in 0..3u64]
+        let look = Item { evidence: Evidence { form: "post", media: stills.clone() }, ..shelf().get(id)? }
+        assert shelf().frames(look) == ["$folder/media-0.jpg"]
+        look.evidence.form = "video"
+        assert shelf().frames(look) == ["$folder/media-0.jpg", "$folder/media-1.jpg", "$folder/media-2.jpg"]
     }
 }

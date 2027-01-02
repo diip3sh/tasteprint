@@ -31,6 +31,12 @@ pub struct Evidence {
     pub media: Vec<Media> = []
 }
 
+/// The summary of a link to a picture or video itself begins with this. No page said so: it is the app's own.
+pub const FILE_ON: str = "A file on "
+
+/// A link to a file, with no page around it that says what it is. The title is only the name of the file.
+pub fn Evidence.is_bare_file(e: Evidence) -> bool { e.summary.starts_with(FILE_ON) }
+
 /// One file in the item's folder.
 @derive(std.Json, Eq, Show)
 pub struct Media {

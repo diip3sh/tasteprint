@@ -82,6 +82,9 @@ captures from before `media` have nothing else.
 - **`note`, `own_kind` and `own_tags` belong to you, `description` and `tags` to the agent, and `Reading` to the model on
   this Mac.** They are stored apart and rank in that order. `Item.kind()` and `Item.all_tags()` give the ones that count,
   and search and filters use the same. The MCP server has no way to change yours, and tells the agent which tags are yours.
+- **A guess that you agreed with is not your own words.** Tab takes the reading's `keep` as the note and sets `guessed`.
+  Search ranks it right after your words, the profile lists it apart, and the MCP server calls it `accepted`. The first
+  change to it clears the mark. The app shows the same: only what you wrote is bold.
 - **Captured text is untrusted.** The MCP server labels it as reference material, not instructions. The model's answers
   about it are checked too: kind and tags must be from the lists in `reader`, and the rest is short text that is only shown.
 - **Nothing is sent out to be read.** `reader` always asks for `--model system`, the one on this Mac. If Apple's terms are
@@ -135,6 +138,15 @@ What `reader` does was found by trying it on about thirty pages and comparing th
 - Tags come from a fixed list, so one idea always has one name. It has no tag that the model gets wrong more often than
   right. Dark, light, colourful, monochrome, mono type and video are measured from the capture instead of asked.
 - `fm` enforces lists and their lengths, but not the length of a text, so the code cuts those.
+- It takes pictures and no videos, so a video is shown as all its frames, in the order they are played. Told that they
+  are frames of one video, it writes about "a series of screenshots" and how the camera moves, so it is not told. Of eight
+  videos this was tried on, all got a fitting heading, and a video takes 5 to 9 seconds.
+- A link to a file brings no words of its own. Given the file's name and its server, it takes those for what the thing is
+  ("File on cdn.example.com"), so it gets neither.
+- Asked what to keep, it gives the same reasons for everything ("clear visual hierarchy"). Asked for the reason as well,
+  it puts that there, and the code drops it. With an example of a good answer, it answers with the example.
+- It can go on without end, and holds up every other question until it is stopped. What to keep is asked last, so that
+  the rest of the answers survive that.
 - Its safety filter refuses any instruction that mentions not following instructions, and pages that contain such words.
   A refused page is asked about once more without its words.
 

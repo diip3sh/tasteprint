@@ -295,7 +295,8 @@ priv fn draw_facts(s: App, item: library.Item, l: Look, mut v: ui.View<Msg>) {
     v.col("facts", ui.Box { h: .Fill, pad: ui.Insets { left: x - REACH, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.scroll("column", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: PICTURES_TOP, right: WINDOW_EDGE, bottom: PICTURES_TOP } }) { mut v =>
             v.col("about", ui.Box { pad: PAST_REACH }) { mut v =>
-                draw_note(s, item.note, l, FACTS, mut v)
+                draw_note(s, item, l, FACTS, mut v)
+                if !guess(item).is_empty() { draw_offer(s, l, mut v) }
                 let heading = lines(mut v, name_of(item), sf(15.0, PLAIN), FACTS, 3)
                 v.spacer("gap", .Fill, .Fixed(4.0))
                 paragraph(mut v, "heading", heading, 20.0, words(mut v, 15.0, PLAIN, l.second))
@@ -411,7 +412,7 @@ priv fn draw_say(s: App, item: library.Item, l: Look, mut v: ui.View<Msg>) {
                     paragraph(mut v, "words", lines(mut v, r.fault, sf(13.0, PLAIN), FACTS, 4), 18.0, plain)
                 }
                 if item.source is .Link(_) { sentence_action(mut v, "Capture again", l, .Again { id: item.id }) }
-            } else if !r.keep.is_empty() { draw_words(s, "Worth keeping", r.keep, l, mut v) }
+            } else if !r.keep.is_empty() && r.keep != item.note && guess(item).is_empty() { draw_words(s, "Worth keeping", r.keep, l, mut v) }
         }
         .Failed(_) => {
             section(mut v, "say", "", 0.0, l) { mut v => v.text_box("words", "This one could not be read.", .Fill, .Fixed(18.0), plain) }

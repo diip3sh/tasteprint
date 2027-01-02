@@ -160,5 +160,5 @@ priv fn store_file(link: str, out: str) -> Option<library.Evidence> needs { Page
     let parts = url.path.split("/")
     let name = ""
     std.url.decode_component(parts[parts.len() - 1], mut name) catch { std.Malformed { .. } => { name = parts[parts.len() - 1].clone() } }
-    .Some(shelf.close(library.Evidence { form: if is_video { "video" } else { "image" }, title: name, summary: "A file on ${url.host}" })?)
+    .Some(shelf.close(library.Evidence { form: if is_video { "video" } else { "image" }, title: name, summary: "${library.FILE_ON}${url.host}" })?)
 }

@@ -519,6 +519,21 @@ priv fn render_details(shelf: library.Library, name: str, dark: bool)
     tell(mut r, mut s, .Do { act: .Delete })
     settle(mut r, mut s)
     shoot(mut r, .Library, "$name-delete.png")
+    // What the model would note: before the user writes, while they do, and after they agreed.
+    let offered = ids[ids.len() - 1]
+    tell(mut r, mut s, .Escape)
+    tell(mut r, mut s, .Open { id: offered, grow: false })
+    tell(mut r, mut s, .Do { act: .Note })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-offer-empty.png")
+    tell(mut r, mut s, .Pen { act: .Put { text: "no lines between" } })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-offer-typed.png")
+    tell(mut r, mut s, .Escape)
+    tell(mut r, mut s, .Agree)
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-offer-agreed.png")
+    let _: Option<()> = try shelf.set_note(offered, "")
 }
 
 priv fn render_bars(shelf: library.Library, name: str, dark: bool)

@@ -183,6 +183,12 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             .Paste => s.pen.write(.Put { text: mac.clipboard_text() })
             other => s.pen.write(move other)
         }
+        .Agree => if s.open is .Some(item) && !guess(item).is_empty() {
+            if s.editing is .Note { s.pen.write(.Put { text: guess(item) }) } else {
+                s.problem = said(try s.shelf.accept_note(item.id, guess(item)), "The note could not be saved.")
+                refresh(mut s)
+            }
+        }
         .Blink => s.pen.hidden = !s.pen.hidden
         .TagsText { text } => s.tags = text
         .Keep => keep(mut s)
@@ -397,7 +403,13 @@ priv fn keep_quietly(mut s: App) needs { sql.Db } {
         let id = item.id
         match s.editing {
             .Nothing => {}
-            .Note => if s.pen.text.trim() != item.note { s.problem = said(try s.shelf.set_note(id, s.pen.text), "The note could not be saved.") }
+            .Note => {
+                let note = s.pen.text.trim()
+                if note != item.note {
+                    let kept: Option<()> = if note == not_theirs(item) { try s.shelf.accept_note(id, note) } else { try s.shelf.set_note(id, note) }
+                    s.problem = said(kept, "The note could not be saved.")
+                }
+            }
             .Tags => {
                 // Written down as the user's only when they changed something.
                 let tags = tags_in(s.tags)

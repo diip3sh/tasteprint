@@ -26,8 +26,10 @@ pub struct Profile {
     pub radii: Vec<Count>
     pub durations: Vec<Count>
     pub easings: Vec<Count>
-    /// Why the user saved things, newest first.
+    /// Why the user saved things, in their own words, newest first.
     pub notes: Vec<Note>
+    /// Guesses about that from the model on this Mac, which the user agreed with. They count for less.
+    pub accepted_notes: Vec<Note>
 }
 
 /// A value and the number of items it appears in.
@@ -40,10 +42,10 @@ pub struct Note { pub id: i64, pub note: str }
 pub fn Library.profile(l: Library) -> Profile needs { sql.Db, std.sys.Fs } fails { sql.Error } {
     let written = std.sys.Fs.read_text(l.taste_path()) ?? ""
     let items = l.search("", EVERYTHING)?
-    let notes: Vec<Note> = []
-    for item in items {
-        if !item.note.is_empty() && notes.len() < NOTES { notes.push(Note { id: item.id, note: item.note.clone() }) }
-    }
+    let notes = [Note { id: item.id, note: item.note.clone() } for item in items if !item.note.is_empty() && !item.guessed]
+    let accepted_notes = [Note { id: item.id, note: item.note.clone() } for item in items if item.guessed]
+    notes.truncate(NOTES)
+    accepted_notes.truncate(NOTES)
     let facets = l.facets(Filter {})?
     Profile {
         own_words: if written == TASTE_TEMPLATE || written == OLD_TASTE_TEMPLATE { "" } else { written.trim() }
@@ -55,6 +57,7 @@ pub fn Library.profile(l: Library) -> Profile needs { sql.Db, std.sys.Fs } fails
         durations: count([[motion.duration.clone() for motion in item.evidence.motion] for item in items], TOP)
         easings: count([[motion.easing.clone() for motion in item.evidence.motion] for item in items], TOP)
         notes
+        accepted_notes
     }
 }
 

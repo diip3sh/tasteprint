@@ -176,24 +176,31 @@ priv fn point_of(lines: Vec<Line>, place: u64) -> (u64, f32) {
 }
 
 /// The note of the open save: words to click on, or a place to write. Both set their lines alike, so nothing moves
-/// when writing begins.
-fn draw_note(s: App, note: str, l: Look, width: f32, mut v: ui.View<Msg>) {
+/// when writing begins. Without a note the guess stands there faintly, and its lines stay free while the user writes.
+fn draw_note(s: App, item: library.Item, l: Look, width: f32, mut v: ui.View<Msg>) {
     let writing = s.editing is .Note
-    let text = if writing { s.pen.shown() } else { note.clone() }
+    let text = if writing { s.pen.shown() } else { item.note.clone() }
+    let offer = guess(item)
     // The size is chosen before writing begins, and stays until it ends.
-    let long = note.len() > LONG_NOTE
+    let long = std.num.max(item.note.len(), offer.len()) > LONG_NOTE
     let (size, line_h): (f32, f32) = if long { (17.0, 24.0) } else { (22.0, 28.0) }
-    let font = sf(size, YOURS)
+    // Bold is only what the user wrote. One changed letter makes it that.
+    let face = if !text.is_empty() && text.trim() == not_theirs(item) { PLAIN } else { YOURS }
+    let font = sf(size, face)
+    let faint: Vec<str> = if offer.is_empty() { [] } else { lines(mut v, offer, sf(size, PLAIN), width, 12) }
     let lines = set_lines(mut v, text, font, width)
     let (caret, anchor): (u64, u64) = if writing { (s.pen.caret + s.pen.marks.len(), if s.pen.marks.is_empty() { s.pen.anchor } else { s.pen.caret }) } else { (0, 0) }
-    v.stack("note", ui.Box { h: .Fixed(line_h * lines.len().to_f32()) }) { mut v =>
-        v.describe(0, text)
+    v.stack("note", ui.Box { h: .Fixed(line_h * std.num.max(lines.len(), faint.len()).to_f32()) }) { mut v =>
+        v.describe(0, if text.is_empty() && !offer.is_empty() { "$ASK Suggestion: $offer" } else { text })
         if writing && caret != anchor {
             let (from, to) = (point_of(lines, std.num.min(caret, anchor)), point_of(lines, std.num.max(caret, anchor)))
             draw_selection(lines, from, to, line_h, !s.pen.marks.is_empty(), l, mut v)
         }
-        if text.is_empty() { v.text_box("ask", ASK, .Fill, .Fixed(28.0), words(mut v, 22.0, PLAIN, l.third)) }
-        let style = words(mut v, size, YOURS, l.text)
+        if text.is_empty() {
+            if faint.is_empty() { v.text_box("ask", ASK, .Fill, .Fixed(28.0), words(mut v, 22.0, PLAIN, l.third)) }
+            else { paragraph(mut v, "offer", faint, line_h, words(mut v, size, PLAIN, l.third)) }
+        }
+        let style = words(mut v, size, face, l.text)
         v.col("lines", ui.Box {}) { mut v =>
             for row in 0..lines.len() { v.text_box("line$row", text[lines[row].from..lines[row].to], .Fill, .Fixed(line_h), style) }
         }
@@ -205,12 +212,27 @@ fn draw_note(s: App, note: str, l: Look, width: f32, mut v: ui.View<Msg>) {
             }
         }
     }
-    v.on_input { move e => if writing { writes(s.pen, lines, line_h, e) } else {
+    v.on_input { move e => if writing { writes(s.pen, lines, line_h, !offer.is_empty(), e) } else {
         match e.kind {
             .Down { button, .. } => if button is .Left { .Send(Msg.Write { at: place_at(lines, line_h, e.x, e.y) }) } else { .Pass }
             _ => .Pass
         }
     } }
+}
+
+/// How to take over the guess above it. Its place stays when the user begins to write, and the page below with it.
+fn draw_offer(s: App, l: Look, mut v: ui.View<Msg>) {
+    v.spacer("offer-gap", .Fill, .Fixed(6.0))
+    if s.editing is .Note && !s.pen.shown().is_empty() { v.spacer("offer", .Fill, .Fixed(20.0)) } else {
+        let over = v.is_hovered(v.scope_id().child("offer"))
+        v.row("offer", ui.Box { h: .Fixed(20.0), align: .Center, gap: 8.0 }) { mut v =>
+            v.on_click(.Agree)
+            v.describe(0, "Keep the suggestion")
+            keycap(mut v, "key", "tab", l)
+            v.text_box("words", "Keep this, or write your own", .Fill, .Fixed(16.0), words(mut v, 12.0, PLAIN, if over { l.text } else { l.third }))
+        }
+    }
+    v.spacer("offer-gap2", .Fill, .Fixed(10.0))
 }
 
 /// Tells macOS where the note is being written. Without it there are no accents, and no writing systems that need
@@ -251,7 +273,7 @@ priv fn draw_selection(lines: Vec<Line>, from: (u64, f32), to: (u64, f32), line_
 priv fn act(move act: PenAct) -> ui.Reply<Msg> { .Send(Msg.Pen { act: move act }) }
 
 /// What the keyboard and the mouse do to a text that is being written.
-priv fn writes(pen: Pen, lines: Vec<Line>, line_h: f32, move e: ui.InputEvent) -> ui.Reply<Msg> {
+priv fn writes(pen: Pen, lines: Vec<Line>, line_h: f32, offers: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
     let near = place_at(lines, line_h, e.x, e.y)
     match move e.kind {
         .Down { button, clicks } => {
@@ -270,6 +292,7 @@ priv fn writes(pen: Pen, lines: Vec<Line>, line_h: f32, move e: ui.InputEvent) -
             match key {
                 .Escape => return .Send(.Escape)
                 .Enter => return if e.mods.shift { act(.Put { text: "\n" }) } else { .Send(.Keep) }
+                .Tab => if offers && pen.shown().is_empty() && e.mods == NO_MODS { return .Send(.Agree) }
                 .Space => if !e.mods.cmd && !e.mods.ctrl { return act(.Put { text: " " }) }
                 .Up | .Down => {
                     let (row, x) = point_of(lines, pen.caret)

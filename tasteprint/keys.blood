@@ -53,6 +53,7 @@ priv fn page_keys(s: App, grown: f32, mut v: ui.View<Msg>) {
     v.key(.Escape, NO_MODS, if grown < 1.0 { .Back { grow: true } } else { .Escape })
     v.key(.Right, NO_MODS, .Step { by: 1 })
     v.key(.Left, NO_MODS, .Step { by: -1 })
+    if s.open is .Some(item) && !guess(item).is_empty() { v.key(.Tab, NO_MODS, .Agree) }
     letter(mut v, 'j', .Step { by: 1 })
     letter(mut v, 'k', .Step { by: -1 })
     v.key(.Down, NO_MODS, .NextFile { by: 1 })

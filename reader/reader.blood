@@ -24,42 +24,43 @@ priv enum Trouble {
 @derive(std.Json) priv struct Named { what: str, kind: str }
 @derive(std.Json) priv struct Labelled { label: str }
 @derive(std.Json) priv struct Tagged { tags: Vec<str> }
-@derive(std.Json) priv struct Noted { seen: str, keep: str }
+@derive(std.Json) priv struct Noted { seen: str, keep: str, why: str }
 
 /// Reads one item, for `library.Library.read_next`. Nothing leaves this Mac.
 pub fn read(page: library.Page) -> library.Answer needs { std.sys.Process } {
-    let .Some(picture) = page.picture else { return .Failed("there is no picture of it") }
-    try { .Read(study(page, picture)?) } catch {
+    if page.pictures.is_empty() { return .Failed("there is no picture of it") }
+    try { .Read(study(page)?) } catch {
         Trouble.Away(why) => .Away(why)
         Trouble.Failed(why) => .Failed(why)
         Trouble.Refused => .Failed("Apple's model declined to look at it")
     }
 }
 
-priv fn study(page: library.Page, picture: str) -> library.Reading needs { std.sys.Process } fails { Trouble } {
+priv fn study(page: library.Page) -> library.Reading needs { std.sys.Process } fails { Trouble } {
     let e = page.evidence
     // A picture taken from inside a page has nothing laid over it, and neither has the user's own image.
-    let is_page = page.source is .Link(_) && (std.path.file_name(picture) ?? "").starts_with("shot-")
-    let fault = if is_page { check(e, picture)? } else { Fault.None }
+    let is_page = page.source is .Link(_) && (std.path.file_name(page.pictures[0]) ?? "").starts_with("shot-")
+    let fault = if is_page { check(e, page.pictures)? } else { Fault.None }
     // What it would say here is about the login form or the empty page.
     if fault is .Hides(why) { return library.Reading { fault: why.clone() } }
 
     let words = page_words(page)
-    let named = ask<Named>(what_question(), .Some(picture.clone()), "$words\n$WHAT_PROMPT") catch {
-        Trouble.Refused => ask<Named>(what_question(), .Some(picture.clone()), "$NO_WORDS\n$WHAT_PROMPT")?
+    let named = ask<Named>(what_question(), page.pictures, "$words\n$WHAT_PROMPT") catch {
+        Trouble.Refused => ask<Named>(what_question(), page.pictures, "$NO_WORDS\n$WHAT_PROMPT")?
         other => fail other
     }
-    let label = ask<Labelled>(heading_question(), .None, "Sentence: ${named.what}") catch {
+    let label = ask<Labelled>(heading_question(), [], "Sentence: ${named.what}") catch {
         Trouble.Refused => Labelled { label: "" }
         other => fail other
     }
-    let seen = ask<Tagged>(tags_question(), .Some(picture.clone()), "This is: ${named.what}\n$TAGS_PROMPT") catch {
+    let seen = ask<Tagged>(tags_question(), page.pictures, "This is: ${named.what}\n$TAGS_PROMPT") catch {
         // The sentence may repeat the page's words.
-        Trouble.Refused => ask<Tagged>(tags_question(), .Some(picture.clone()), TAGS_PROMPT)?
+        Trouble.Refused => ask<Tagged>(tags_question(), page.pictures, TAGS_PROMPT)?
         other => fail other
     }
-    let noted = ask<Noted>(keep_question(), .Some(picture.clone()), "What is worth borrowing here?") catch {
-        Trouble.Refused => Noted { seen: "", keep: "" }
+    let noted = ask<Noted>(keep_question(), page.pictures, "What is worth borrowing here?") catch {
+        // It can write without end here. What it said before is worth keeping without this.
+        Trouble.Refused | Trouble.Failed(_) => Noted { seen: "", keep: "", why: "" }
         other => fail other
     }
     let kind = ""
@@ -68,7 +69,7 @@ priv fn study(page: library.Page, picture: str) -> library.Reading needs { std.s
         heading: short(label.label)
         kind: kind.clone()
         tags: judge_tags(seen.tags, kind, e)
-        keep: sentences(noted.keep)
+        keep: first_thing(noted.keep)
         fault: if fault is .Covers(why) { why.clone() } else { "" }
     }
 }
@@ -79,6 +80,8 @@ const NO_WORDS: str = "There are no words with it."
 /// with a dash for an option.
 priv fn page_words(page: library.Page) -> str {
     let e = page.evidence
+    // It would take the name of the server for what the thing is.
+    if e.is_bare_file() { return NO_WORDS }
     let lines: Vec<str> = []
     if page.source is .Link(url) { lines.push("Site: ${library.site(url)}") }
     if !e.author.is_empty() { lines.push("By: ${cut(e.author, 100)}") }
@@ -100,11 +103,11 @@ priv enum Fault {
 
 /// Whether the screenshot shows the page. The model finds boxes laid over it. How empty the page is gets measured,
 /// because the model takes quiet dark pages for unfinished ones.
-priv fn check(e: library.Evidence, picture: str) -> Fault needs { std.sys.Process } fails { Trouble } {
+priv fn check(e: library.Evidence, pictures: Vec<str>) -> Fault needs { std.sys.Process } fails { Trouble } {
     let ground = if e.palette.is_empty() { 0.0 } else { e.palette[0].percent }
     let letters = e.text.len()
     if ground >= 97.0 && letters < 100 { return .Hides("The page is almost blank. It may not have finished loading.") }
-    let checked = ask<Checked>(trouble_question(), .Some(picture.clone()), TROUBLE_PROMPT)?
+    let checked = ask<Checked>(trouble_question(), pictures, TROUBLE_PROMPT)?
     judge(checked.trouble, ground, letters)
 }
 
@@ -224,12 +227,12 @@ priv fn joins(word: str) -> bool {
     }
 }
 
-/// At most two sentences.
-priv fn sentences(said: str) -> str {
+/// The first thing it says. Asked for one, it may still list several.
+priv fn first_thing(said: str) -> str {
     let line = plain(said)
-    let end: u64 = 0
-    for _ in 0..2 { end = (line.find_from(". ", end) catch { std.NotFound { .. } => return cut(line, 320) }) + 1 }
-    cut(line[..end].clone(), 320)
+    for mark in ["; ", ". "] { line = line[..line.find(mark) catch { std.NotFound { .. } => line.len() }].clone() }
+    if line.ends_with(".") { line = line[..line.len() - 1].clone() }
+    cut(line, 320)
 }
 
 priv fn words_in(line: str) -> Vec<str> { [word.clone() for word in line.split(" ") if !word.is_empty()] }
@@ -245,13 +248,14 @@ priv fn cut(said: str, most: u64) -> str {
     if said.len() <= most { said.clone() } else { said[..said.floor_char_boundary(most)].clone() }
 }
 
-/// Asks the model on this Mac. `system` is that model, whatever the user has set up for `fm`.
-priv fn ask<T: std.Json>(q: Question, picture: Option<str>, prompt: str) -> T needs { std.sys.Process } fails { Trouble } {
+/// Asks the model on this Mac. `system` is that model, whatever the user has set up for `fm`. It takes no video, only
+/// pictures. Told that they are frames of one, it writes about "a series of screenshots" instead of what they show.
+priv fn ask<T: std.Json>(q: Question, pictures: Vec<str>, prompt: str) -> T needs { std.sys.Process } fails { Trouble } {
     let fm = std.sys.command(FM)
     for part in ["respond", "--model", "system", "--no-stream", "--greedy", "--schema", q.schema.clone(), "--instructions", q.role.clone()] {
         std.sys.arg(mut fm, part)
     }
-    if picture is .Some(path) {
+    for path in pictures {
         std.sys.arg(mut fm, "--image")
         std.sys.arg(mut fm, path)
     }

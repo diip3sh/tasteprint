@@ -109,6 +109,10 @@ more than anything Tasteprint works out from your saves.
 says so when the picture shows a login form or a cookie notice instead of the design. It runs on your Mac. If a kind or a tag
 is wrong, change it on the save's page, and yours stays, even after you capture the page again.
 
+**Suggested notes.** Until you write a note, what the model would keep stands faintly in its place. Press Tab to keep it, or type
+to replace it. Claude is told that you only agreed with such a note, so it counts for less than one you wrote. Change a word,
+and it is yours.
+
 **Limits**
 
 - Pictures can be up to 25 MB each, and videos up to 60 MB each.
@@ -157,6 +161,7 @@ The ones to know are **⇧⌘K** to save from any app, **/** to search, and **�
 | --- | --- |
 | ← and →, or K and J | The save before or after |
 | ↑ and ↓ | Its other pictures |
+| Tab | Keep the suggested note |
 | Space | Play or pause the video |
 | M | Turn the video's sound on or off |
 | , and . | The key frame before or after |
