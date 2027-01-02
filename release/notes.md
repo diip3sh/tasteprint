@@ -1,6 +1,12 @@
-**A new icon**
-- Tasteprint has an icon of its own: a popsicle with a fingerprint in it and a bite out of it. It is in the menu bar and the empty library too.
-- The ring round the selected save and the text cursor are now popsicle red.
+**Smooth videos, better labels for them, and suggested notes**
+- Videos play at their own speed, up to 60 frames a second, and stay smooth while you scroll.
+- "Copy for Claude" in the menu of a save, or ⇧⌘C. Paste it in a chat, and Claude looks at that save and no other.
+- Headings and tags of a video now come from all its key frames, not only the first. A direct link to a video is no longer called "File on …".
+- Until you write a note, Tasteprint suggests one. Press Tab to keep it, or type your own. Claude is told which notes you wrote and which you only accepted.
+- A page that is being captured can no longer open other apps on your Mac.
+- When Claude saves a link that you already have, your note stays as it is.
+
+Saves you already have keep their headings. To get a new one, open the save, press ⌘K and choose Read again.
 
 Install: `brew install --cask @OWNER@/tap/tasteprint`
 Update: `brew update && brew upgrade --cask tasteprint`

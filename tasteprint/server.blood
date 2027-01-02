@@ -117,7 +117,7 @@ priv fn search_schema() -> str {
 /// Serves the library over stdio, one JSON message per line, until the agent closes stdin.
 priv fn serve(l: library.Library)
     needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { mcp.Error, std.sys.IoError } {
-    let config = mcp.Session.Config.new("tasteprint", "0.3.1")
+    let config = mcp.Session.Config.new("tasteprint", "0.3.2")
     config.instructions = .Some(INSTRUCTIONS)
     let session = mcp.Session.new(move config, catalog()?)?
     let framer = mcp.LineFramer.new(session.max_message_bytes())?
