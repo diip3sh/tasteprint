@@ -232,7 +232,7 @@ test "a library from before corrections keeps its readings" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: old) } {
         let _ = sql"INSERT INTO items (note, tags, created_at, state, claims, evidence) VALUES ('mine', 'calm', 7, 'ready', 1, '{}')".exec()?
         let _ = sql"INSERT INTO readings (item, capture, state, claimed_at, kind, tags) VALUES (1, 1, 'done', 7, 'tool', 'dark')".exec()?
-        assert sql.migrate(migrations())? == 2
+        assert sql.migrate(migrations())? == 3
         let item = shelf().get(1)?
         assert item.note == "mine"
         assert item.kind() == "tool"
@@ -249,7 +249,7 @@ test "a library from before readings keeps everything and is read" {
                             '{\"title\":\"Linear\",\"shots\":2}')".exec()?
         let _ = sql"INSERT INTO items (url, note, created_at, state, error, claims)
                     VALUES ('https://example.com/', '', 8, 'failed', 'offline', 1)".exec()?
-        assert sql.migrate(migrations())? == 3
+        assert sql.migrate(migrations())? == 4
         assert sql.migrate(migrations())? == 0
         let items = shelf().search("", 10)?
         assert items.len() == 2

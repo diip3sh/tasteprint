@@ -37,6 +37,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>)
                 s.size = size
                 // Nothing is where it was.
                 s.places = []
+                s.near_places = []
             }
             if front && !s.front {
                 s.kinds = []
@@ -100,6 +101,8 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         }
 
         .Open { id, grow } => open_save(mut s, id, grow)
+        .OpenNear { id } => open_save(mut s, id, true, true)
+        .HideSimilar => hide_similar(mut s)
         .Visit { id } => if place_in(s, id) is .Some(at) { visit(s.items[at]) }
         .OpenSelected => if s.at != 0 { open_save(mut s, s.at, false) }
         .Step { by } => if s.open is .Some(item) {
@@ -234,8 +237,14 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>)
 /// The open save, or the one chosen in the library, or the one whose menu was opened with the mouse.
 fn subject(s: App) -> Option<library.Item> {
     if s.open is .Some(item) { return .Some(item.clone()) }
-    let id = if s.menu_for != 0 { s.menu_for } else { s.at }
-    if place_in(s, id) is .Some(at) { .Some(s.items[at].clone()) } else { .None }
+    item_of(s, if s.menu is .Save && s.menu_for != 0 { s.menu_for } else { s.at })
+}
+
+/// A save in the library, or one of those at its right, which the library may not show.
+fn item_of(s: App, id: i64) -> Option<library.Item> {
+    if place_in(s, id) is .Some(at) { return .Some(s.items[at].clone()) }
+    if s.near is .Some(near) { for item in near.items { if item.id == id { return .Some(item.clone()) } } }
+    .None
 }
 
 /// Where a save stands among the ones on show.
@@ -250,12 +259,13 @@ priv fn older(s: App, id: i64) -> i64 {
     if at + 1 < s.items.len() { s.items[at + 1].id } else if at > 0 { s.items[at - 1].id } else { 0 }
 }
 
-priv fn open_save(mut s: App, id: i64, grow: bool) {
-    let .Some(at) = place_in(s, id) else { return }
-    s.open = .Some(s.items[at].clone())
-    s.when = s.whens[at].clone()
+priv fn open_save(mut s: App, id: i64, grow: bool, near: bool = false) needs { std.sys.Clock } {
+    let .Some(item) = item_of(s, id) else { return }
+    s.when = when_saved(item)
+    s.open = .Some(item)
     s.last = id
-    s.from = place_of(s, id)
+    s.last_near = near
+    s.from = place_of_last(s)
     let at_once = !grow || s.calm || s.from is .None
     if at_once { s.opening += 1 }
     fresh_page(mut s)
@@ -283,17 +293,22 @@ priv fn close_save(mut s: App, grow: bool) needs { sql.Db, std.sys.Clock } {
         refresh(mut s)
     }
     s.open = .None
-    s.from = place_of(s, s.last)
+    s.from = place_of_last(s)
     s.film.shrinks = grow && !s.calm && !(s.from is .None)
     s.film.due = std.sys.Clock.now() + SHRINKS
     if !s.film.shrinks { s.opening += 1 }
     fresh_page(mut s)
 }
 
-fn place_of(s: App, id: i64) -> Option<ui.Rect> {
-    for place in s.places { if place.id == id { return .Some(place.rect) } }
+fn place_of(s: App, id: i64) -> Option<ui.Rect> { rect_of(s.places, id) }
+
+priv fn rect_of(places: Vec<Place>, id: i64) -> Option<ui.Rect> {
+    for place in places { if place.id == id { return .Some(place.rect) } }
     .None
 }
+
+/// Where its picture grew from, which is also where it goes back to.
+priv fn place_of_last(s: App) -> Option<ui.Rect> { rect_of(if s.last_near { s.near_places } else { s.places }, s.last) }
 
 priv fn step_back(mut s: App) needs { sql.Db, std.sys.Clock } {
     if !(s.menu is .None) {
@@ -305,6 +320,8 @@ priv fn step_back(mut s: App) needs { sql.Db, std.sys.Clock } {
         s.cursor = .Nowhere
     } else if s.open is .Some(_) {
         close_save(mut s, false)
+    } else if !s.typing && !(s.near is .None) {
+        hide_similar(mut s)
     } else if !s.query.is_empty() {
         s.query = ""
         s.cursor = .Nowhere
@@ -351,6 +368,13 @@ priv fn do_act(mut s: App, act: Act) needs { sql.Db, std.sys.Clock, std.sys.Fs, 
                 }
             }
         }
+        .Similar => if has_picture(item) {
+            if shows_similar(s, item.id) { hide_similar(mut s) } else {
+                // It stands beside the library.
+                if s.open is .Some(_) { close_save(mut s, false) }
+                show_similar(mut s, item.id)
+            }
+        }
         .Page => visit(item)
         .Copy => if item.source is .Link(url) { s.outgoing = url.clone() }
         .CopyName => s.outgoing = name_for_agents(item)
@@ -368,6 +392,10 @@ priv fn do_act(mut s: App, act: Act) needs { sql.Db, std.sys.Clock, std.sys.Fs, 
         .Delete => {
             if !s.deleting {
                 // It asks inside its own row, which is the last one.
+                if s.menu is .None {
+                    s.menu_for = item.id
+                    s.menu_spot = .None
+                }
                 s.menu = .Save
                 s.menu_fades = false
                 s.menu_at = .Some(menu_rows(s).len() - 1)
@@ -495,6 +523,7 @@ fn refresh(mut s: App) needs { sql.Db, std.sys.Clock } {
             s.open = .Some(item.clone())
         } else { s.open = .None }
     }
+    if s.near is .Some(near) && near.revision != s.revision { find_similar(mut s, near.id) }
 }
 
 priv fn when_saved(item: library.Item) -> When needs { std.sys.Clock } {

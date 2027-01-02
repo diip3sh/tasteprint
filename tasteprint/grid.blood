@@ -62,6 +62,20 @@ fn arrange(ids: Vec<i64>, heights: Vec<f32>, count: u64, room: f32, known: std.M
     out
 }
 
+/// Puts pictures into columns in an order that counts: each under the shortest column, so the first are at the top.
+fn fill(heights: Vec<f32>, count: u64, room: f32) -> Vec<Cell> {
+    let ends: Vec<f32> = [0.0f32 for _ in 0..count]
+    let w = width_for(room, count)
+    let cells: Vec<Cell> = []
+    for item in 0..heights.len() {
+        let col: u64 = 0
+        for other in 1..count { if ends[other] < ends[col] - 0.5 { col = other } }
+        cells.push(Cell { item, col, x: col.to_f32() * (w + GAP), y: ends[col], w, h: heights[item] })
+        ends[col] += heights[item] + GAP
+    }
+    cells
+}
+
 /// How high all of it is.
 fn height_of(cells: Vec<Cell>) -> f32 {
     let most: f32 = 0.0

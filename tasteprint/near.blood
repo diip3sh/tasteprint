@@ -1,0 +1,138 @@
+namespace tasteprint
+
+// What is like one save, at the right of the library. Only pictures stand there: how alike they look is the point.
+
+pub struct Near {
+    /// The save they are like.
+    id: i64
+    name: str
+    /// The closest first.
+    items: Vec<library.Item> = []
+    fronts: Vec<Front> = []
+    /// Of the library, when they were found.
+    revision: i64
+}
+
+/// They stand where the facts of a save stand on its page.
+const NEAR_ROOM: f32 = WINDOW_EDGE + FACTS + WINDOW_EDGE
+const NEAR_COLUMNS: u64 = 2
+/// After these the likeness gets thin.
+const NEAR_MOST: u64 = 20
+
+fn near_list(near: Near) -> ui.Id { library_id().child("near").child("box").child("list${near.id}") }
+
+/// How much of the window the library has.
+fn shelf_wide(s: App) -> f32 { s.size.w - if s.near is .Some(_) { NEAR_ROOM } else { 0.0 } }
+
+/// Looks in the whole library, whatever it shows.
+fn find_similar(mut s: App, id: i64) needs { sql.Db } {
+    let this: Option<library.Item> = try s.shelf.get(id)
+    let found: Option<Vec<library.Item>> = try s.shelf.similar(id, NEAR_MOST)
+    s.near = .None
+    let .Some(item) = this else { return }
+    let .Some(all) = found else {
+        s.problem = "The saves like this one could not be found."
+        return
+    }
+    let near = Near { id, name: name_of(item), revision: s.revision }
+    for other in all {
+        let front = front_of(s.shelf, other)
+        if !settled(other) || front.still.is_empty() { continue }
+        near.items.push(other.clone())
+        near.fronts.push(front)
+    }
+    s.near = .Some(near)
+}
+
+/// It is beside the library now, and the menu and the key take it away again.
+fn shows_similar(s: App, id: i64) -> bool { s.open is .None && (if s.near is .Some(near) { near.id == id } else { false }) }
+
+fn show_similar(mut s: App, id: i64) needs { sql.Db } {
+    find_similar(mut s, id)
+    s.at = if place_in(s, id) is .Some(_) { id } else { 0 }
+    make_room(mut s, id)
+}
+
+fn hide_similar(mut s: App) {
+    let of = if s.near is .Some(near) { near.id } else { return }
+    s.near = .None
+    make_room(mut s, if s.at != 0 { s.at } else { of })
+}
+
+/// The columns of the library are others now. This save stays in sight.
+priv fn make_room(mut s: App, id: i64) {
+    s.places = []
+    s.near_places = []
+    s.level = .None
+    s.reveal = .Some(id)
+}
+
+priv fn near_cells(s: App, near: Near) -> Vec<Cell> {
+    let w = width_for(FACTS, NEAR_COLUMNS)
+    fill([picture_height(shape_of(s, front), w) for front in near.fronts], NEAR_COLUMNS, FACTS)
+}
+
+/// Where they were drawn.
+fn look_at_near(mut s: App, lw: ui.app.WindowSlot<Win, Msg>) {
+    s.near_places = []
+    let .Some(near) = s.near else { return }
+    let (left, top) = (shelf_wide(s) + WINDOW_EDGE, PICTURES_TOP - lw.session.scene.scroll_of(near_list(near)))
+    for c in near_cells(s, near) { s.near_places.push(Place { id: near.items[c.item].id, rect: ui.Rect { x: left + c.x, y: top + c.y, w: c.w, h: c.h } }) }
+}
+
+fn draw_near(s: App, near: Near, grown: f32, l: Look, mut v: ui.View<Msg>) {
+    at_place(mut v, "near", ui.Rect { x: shelf_wide(s), y: 0.0, w: NEAR_ROOM, h: s.size.h }) { mut v =>
+        if near.items.is_empty() {
+            v.col("nothing", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("text", "Nothing similar yet.", words(mut v, 13.0, PLAIN, l.second)) }
+        } else {
+            let edge = WINDOW_EDGE - RING
+            v.scroll("list${near.id}", ui.Box { h: .Fill, pad: ui.Insets { left: edge, top: PICTURES_TOP - RING, right: edge, bottom: edge } }) { mut v =>
+                let cells = near_cells(s, near)
+                v.row("columns", ui.Box { h: .Fixed(height_of(cells) + 2.0 * RING), gap: GAP - 2.0 * RING }) { mut v =>
+                    for col in 0..NEAR_COLUMNS {
+                        v.col_at("column", col, ui.Box { w: .Fixed(width_for(FACTS, NEAR_COLUMNS) + 2.0 * RING), gap: GAP - 2.0 * RING }) { mut v =>
+                            for c in cells { if c.col == col { draw_near_card(s, near, c, grown, l, mut v) } }
+                        }
+                    }
+                }
+            }
+        }
+        v.col("behind", ui.Box { h: .Fixed(PICTURES_TOP) }) { mut v =>
+            v.rect("solid", ui.Box { h: .Fixed(SOLID), style: v.style(ui.Style { bg: .Some(l.page) }) })
+            fade(mut v, "fade", PICTURES_TOP - SOLID, true, true, l)
+        }
+        v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
+        v.row("head", ui.Box { h: .Fixed(TOP_BAR), align: .Center, pad: ui.Insets { left: WINDOW_EDGE, top: 0.0, right: WINDOW_EDGE, bottom: 0.0 } }) { mut v =>
+            one_line(mut v, "name", "Similar to ${near.name}", 13.0, PLAIN, FACTS - ROW - AFTER_SEARCH, 18.0, l.second)
+            v.space()
+            disc_button(s, mut v, "close", "Close", .Close, false, l, .HideSimilar)
+        }
+        v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(l.line) }) })
+    }
+}
+
+priv fn draw_near_card(s: App, near: Near, c: Cell, grown: f32, l: Look, mut v: ui.View<Msg>) {
+    let item = near.items[c.item]
+    let front = near.fronts[c.item]
+    let id = item.id
+    // There are no words on it, so a ring says that it can be opened, and which one a menu is about.
+    let over = v.is_hovered(v.scope_id().index(id.to_u64())) || (s.menu is .Save && s.menu_for == id && menu_beside(s))
+    let ring = v.style(ui.Style { radius: 12.0, border_w: 2.0, border: .Some(if over { l.line_strong } else { l.line_strong.with_alpha(0.0) }), pad: ui.Insets.all(RING), transition: .Snap })
+    v.col_ix(id.to_u64(), ui.Box { w: .Fixed(c.w + 2.0 * RING), h: .Fixed(c.h + 2.0 * RING), style: ring }) { mut v =>
+        v.on_click(.OpenNear { id })
+        v.describe(0, spoken(item, front.mark, 0))
+        if grown > 0.0 && s.last_near && id == s.last { return v.spacer("picture", .Fixed(c.w), .Fixed(c.h)) }
+        let shape = shape_of(s, front)
+        let shown = picture(s, item, front.still, pixels_for(shape, c.w - 2.0))
+        framed(mut v, "picture", ui.Size { w: c.w, h: c.h }, CORNER, l.line, l.raised) { mut v, fit =>
+            if shown is .Some(p) && p.image is .Some(image) { cover(mut v, "cover", fit, image, p.shape) }
+        }
+    }
+    hear_menu(mut v, id)
+}
+
+/// Beside the library, and not in it.
+fn is_beside(s: App, x: f32) -> bool { s.open is .None && x >= shelf_wide(s) }
+
+/// The menu was opened here. The same save may stand in the library too.
+fn menu_beside(s: App) -> bool { if s.menu_spot is .Some((x, _)) { is_beside(s, x) } else { false } }

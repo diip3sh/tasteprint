@@ -248,6 +248,18 @@ SELECT items.id, items.url, items.note, items.guessed, items.tags, items.descrip
        coalesce(corrections.tags, items.tags || ' ' || coalesce(readings.tags, '')) AS every_tag
 FROM items LEFT JOIN readings ON readings.item = items.id LEFT JOIN corrections ON corrections.item = items.id;
 "
+    }, sql.Migration {
+        version: 5
+        name: "prints"
+        // What the picture of each item looks like, for `similar`. Empty when it could not be read.
+        up: r"
+CREATE TABLE prints (
+    item    INTEGER PRIMARY KEY,
+    capture INTEGER NOT NULL,
+    print   BLOB NOT NULL
+);
+CREATE TRIGGER prints_added AFTER INSERT ON prints BEGIN UPDATE revision SET n = n + 1; END;
+"
     }]
 }
 
@@ -580,6 +592,7 @@ pub fn Library.delete(l: Library, id: i64)
     let _ = sql"DELETE FROM items_fts WHERE rowid = $id".exec()?
     let _ = sql"DELETE FROM readings WHERE item = $id".exec()?
     let _ = sql"DELETE FROM corrections WHERE item = $id".exec()?
+    let _ = sql"DELETE FROM prints WHERE item = $id".exec()?
     found(id, sql"DELETE FROM items WHERE id = $id".exec()?)?
     std.sys.Fs.remove_tree(l.item_dir(id))?
 }

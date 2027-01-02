@@ -24,7 +24,7 @@ priv fn letter(mut v: ui.View<Msg>, ch: u8, move msg: Msg) { v.key(.Char { ch: c
 
 /// What works on the open save and on the chosen one.
 priv fn save_keys(mut v: ui.View<Msg>) {
-    let acts: Vec<(u8, Act)> = [('e', .Note), ('c', .Kind), ('t', .Tags), ('o', .Page), ('f', .Files), ('r', .Capture)]
+    let acts: Vec<(u8, Act)> = [('e', .Note), ('c', .Kind), ('t', .Tags), ('s', .Similar), ('o', .Page), ('f', .Files), ('r', .Capture)]
     for (ch, act) in acts { letter(mut v, ch, .Do { act }) }
     v.key(.Char { ch: 'c' }, COMMAND, .Do { act: .Copy })
     v.key(.Char { ch: 'c' }, ui.Mods { cmd: true, shift: true }, .Do { act: .CopyName })
@@ -42,7 +42,7 @@ priv fn shelf_keys(s: App, mut v: ui.View<Msg>) {
         v.key(.Enter, NO_MODS, .OpenSelected)
         v.key(.Space, NO_MODS, .OpenSelected)
     }
-    if s.at != 0 || !s.query.is_empty() { v.key(.Escape, NO_MODS, .Escape) }
+    if s.at != 0 || !s.query.is_empty() || !(s.near is .None) { v.key(.Escape, NO_MODS, .Escape) }
     letter(mut v, '0', .Show { kind: "" })
     if s.kinds.len() < 2 { return }
     for at in 0..std.num.min(s.kinds.len(), 9) { v.key(.Char { ch: ONE + at.to_u32() }, NO_MODS, .Show { kind: s.kinds[at].value.clone() }) }

@@ -36,6 +36,22 @@ test "render my saves, light" {
     }
 }
 
+test "render what is similar" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let (out, root) = (gallery(), std.sys.Env.var_non_empty("TASTEPRINT_HOME") ?? "")
+        if out.is_empty() || root.is_empty() { return }
+        let shelf = library.Library { root: root.clone() }
+        provide {
+            sql.sqlite.Open("$root/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, mac.Sight, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            while shelf.see_next({ path => mac.print_of(path) })? {}
+            for dark in [true, false] { render_similar(shelf, "$out/${if dark { "dark" } else { "light" }}", dark) }
+        }
+    }
+}
+
 test "render many saves" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
         let out = gallery()
@@ -393,6 +409,41 @@ priv fn render_many(shelf: library.Library, name: str, dark: bool)
         tell(mut r, mut s, .Bigger { by })
         settle(mut r, mut s)
         shoot(mut r, .Library, "$name-columns-${if by > 0 { "less" } else { "more" }}.png")
+    }
+}
+
+/// With `TASTEPRINT_SIMILAR`, to the save with that number, and otherwise to the newest.
+priv fn render_similar(shelf: library.Library, name: str, dark: bool)
+    needs { sql.Db, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films } {
+    let r = open_test()
+    defer r.close()
+    let s = begin(shelf, dark, mut r)
+    let wish = std.sys.Env.var_non_empty("TASTEPRINT_SIMILAR") ?? ""
+    for item in s.items { if "${item.id}" == wish { s.at = item.id } }
+    if s.at == 0 { s.at = s.items[0].id }
+    tell(mut r, mut s, .OpenMenu { menu: .Save, at: .Some(3), fade: false })
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-similar-menu.png")
+    tell(mut r, mut s, .MenuChoose)
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-similar.png")
+    let .Some(near) = s.near else { return }
+    if near.items.is_empty() { return }
+    // The pointer on one of them, and the menu of another.
+    let (one, other) = (s.near_places[1].rect, s.near_places[std.num.min(3, s.near_places.len() - 1)].rect)
+    point(mut r, one.x + 40.0, one.y + 40.0)
+    turn(mut r, mut s)
+    shoot(mut r, .Library, "$name-similar-hover.png")
+    point(mut r, other.x + 40.0, other.y + 40.0)
+    turn(mut r, mut s)
+    s.right_clicked = true
+    settle(mut r, mut s)
+    shoot(mut r, .Library, "$name-similar-next.png")
+    tell(mut r, mut s, .CloseMenu)
+    for (w, h) in [(720.0f32, 480.0f32), (1600.0, 1000.0)] {
+        resize(w, h, mut r)
+        settle(mut r, mut s)
+        shoot(mut r, .Library, "$name-similar-${w.to_u64()}.png")
     }
 }
 

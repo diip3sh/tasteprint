@@ -28,7 +28,7 @@ such as a Raycast extension, only has to run `tasteprint save <link>`.
 | `library` | Records, search, the queue and the taste profile. Knows nothing of windows or web pages. |
 | `capture` | A link or image in, files and `Evidence` out. Builds the helper `tasteprint-page`. |
 | `reader` | A captured item in, a `Reading` out: heading, kind, tags, what to keep, what is wrong with the picture. |
-| `mac` | What `ui` does not have: menu bar item, Dock clicks, a window that closes, right clicks, clipboard text, dark mode, Reduce Motion, whether a window can be seen, whether the shortcut is free, and the layer over the window in which films and GIFs move. |
+| `mac` | What `ui` does not have: menu bar item, Dock clicks, a window that closes, right clicks, clipboard text, dark mode, Reduce Motion, whether a window can be seen, whether the shortcut is free, the layer over the window in which films and GIFs move, and what a picture looks like to Vision. |
 | `tasteprint` | The app, the commands and the MCP server. |
 
 ## Who owns what
@@ -39,6 +39,7 @@ such as a Raycast extension, only has to run `tasteprint save <link>`.
 | The queue | The `state` column of `items`. There is no second queue in memory. |
 | What the model said | `readings`, one row for each item that was read. An item without one is waiting. |
 | The kind and tags you chose | `corrections`, one row for each item you corrected. Nothing the app does by itself changes it. |
+| What its picture looks like | `prints`, 768 numbers for each item, with the capture they were taken from |
 | Why nothing can be read | `reader`, one row, shown once above the library |
 | Pictures and videos | `items/<id>/`. The path follows from the id and is never stored. |
 | Your own words about your taste | `taste.md`, which only you edit |
@@ -79,6 +80,13 @@ captures from before `media` have nothing else.
   WebKit call turns that off, and the capture works without it if macOS ever drops the call.
 - **Reading comes after capturing and never holds it up.** The same worker does both, and captures first. An item without
   a reading is complete. A new capture drops the reading, so it follows. One item is read at a time.
+- **Every picture is looked at once.** Between the captures and the readings the worker has Vision turn each new picture
+  into a print, which takes 10 ms. `see_next` keeps it with the number of the capture, so a new capture gets a new one.
+  An empty print stands for a picture that could not be read, and is not tried again.
+- **Similar means looks like it and is the same thing.** `similar` adds the likeness of two prints to half the likeness of
+  their labels, which are the tags and the kind. A label that few saves have counts for more. By the picture alone, a dark
+  toast is like anything small on black. In a library of 254, 51% of the eight closest had the same kind by the picture,
+  and 67% with the labels. The first twelve are good and the rest still in the right order, so the app shows twenty.
 - **`note`, `own_kind` and `own_tags` belong to you, `description` and `tags` to the agent, and `Reading` to the model on
   this Mac.** They are stored apart and rank in that order. `Item.kind()` and `Item.all_tags()` give the ones that count,
   and search and filters use the same. The MCP server has no way to change yours, and tells the agent which tags are yours.
@@ -109,6 +117,7 @@ What needs a window or has to see what was drawn happens after each turn, in `af
 | `grid.blood` | How many columns there are, and where each card is. Only arithmetic, so it is tested without a window |
 | `cards.blood`, `faces.blood` | One card, and the round image of who made it |
 | `page.blood` | One save, and the picture that grows into it |
+| `near.blood` | What is similar to one save, at the right of the library |
 | `pen.blood` | The note, which is written where it stands. The toolkit's field has only one line. |
 | `film.blood` | Films and GIFs |
 | `bar.blood`, `menu.blood` | The bar and the menus |
@@ -120,6 +129,9 @@ What needs a window or has to see what was drawn happens after each turn, in `af
 - **Pictures are read one at a time, after a turn**, at the height they are shown at. The ones out of sight are let go.
 - **The library is built from the oldest save up.** Each goes on top of the shortest column. So a new save moves one column
   and no card ever changes column. `Columns` remembers who is where, until the filter, the search or the width changes.
+- **What is similar takes its room from the library**, which gets fewer columns. `shelf_wide` says how wide that is, and the bar,
+  the notice and the cards all follow it. It looks past the filter and the search, so a save in it may not be in `items`.
+  `item_of` finds it in either. It is looked for again when the library has changed.
 - **One card at a time shows its words**, and `speaks` in `shelf.blood` says which. A key takes them from the pointer, and
   moving the pointer takes them back.
 - **A film on a card starts when the pointer has rested on it for 150 ms.** `card_to_play` finds it, and `run_card` plays it

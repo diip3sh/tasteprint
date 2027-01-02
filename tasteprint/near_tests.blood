@@ -1,0 +1,136 @@
+namespace tasteprint
+
+test "what is similar stands beside the library until it is closed" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let folder = std.r#test.TempDir.new()?
+        defer { let _ = try folder.close() }
+        let shelf = library.Library { root: folder.path().clone() }
+        // `Process.Test` starts nothing, so nothing is captured here.
+        provide {
+            sql.sqlite.Open("${shelf.root}/library.db", .{}), ui.WindowHost, ui.MacUnsafeHost
+            ui.desktop.Host.Live, ui.desktop.DesktopSys, mac.Cocoa, mac.Films, std.sys.Process.Test
+        } {
+            let _ = sql.migrate(library.migrations())?
+            // The newest has nothing to compare.
+            let saves: Vec<(str, Vec<str>)> = [("a.com", ["toast", "dark"]), ("b.com", ["hero", "light"]), ("c.com", ["toast", "light"]), ("d.com", ["toast", "dark"])]
+            for (link, tags) in saves {
+                let _ = shelf.add_link(link, "")?
+                let _ = shelf.run_next({ job => try {
+                    std.sys.Fs.write("${job.out}/shot-0.jpg", b"no picture")?
+                    .Ok(library.Evidence { title: link.clone(), shots: 1 })
+                } catch { std.sys.IoError { path, .. } => .Err(path) } })?
+                let _ = shelf.read_next({ _ => .Read(library.Reading { kind: "component", tags: tags.clone() }) })?
+            }
+            let _ = shelf.add_link("e.com", "")?
+            look_beside(shelf)
+        }
+    }
+}
+
+priv fn id_of(s: App, title: str) -> i64 {
+    for item in s.items { if item.title() == title { return item.id } }
+    0
+}
+
+priv fn titles_of(s: App) -> Vec<str> { [item.title() for item in s.items] }
+
+priv fn beside(s: App) -> Vec<str> { if s.near is .Some(near) { [item.title() for item in near.items] } else { [] } }
+
+priv fn look_beside(shelf: library.Library)
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, ui.desktop.Host, mac.Cocoa, mac.Films, std.test.Asserts } {
+    let s = App { shelf: shelf.clone(), calm: true }
+    refresh(mut s)
+    let r = open_test()
+    defer r.close()
+    turn(mut r, mut s)
+    let (a, c, d, empty) = (id_of(s, "a.com"), id_of(s, "c.com"), id_of(s, "d.com"), s.items[0].id)
+    let wide = s.places[0].rect.w
+
+    // From the menu, with the mouse.
+    let .Some(place) = place_of(s, d) else { return assert false }
+    point(mut r, place.x + 30.0, place.y + 30.0)
+    turn(mut r, mut s)
+    s.right_clicked = true
+    turn(mut r, mut s)
+    let rows = menu_rows(s)
+    let row: u64 = 0
+    for at in 0..rows.len() { if rows[at].label == "Show similar" && rows[at].key == "S" { row = at } }
+    assert row > 0
+    let .Some(spot) = place_on_screen(mut r, library_id().child("float").child("menu").child("row").index(row)) else { return assert false }
+    click(mut r, spot.x + 30.0, spot.y + 9.0)
+    turn(mut r, mut s)
+    // The closest first, and not itself.
+    assert beside(s) == ["a.com", "c.com"]
+    assert s.menu is .None && s.at == d && opened(s) == 0
+    // The library made room, and every save is still in it.
+    assert s.items.len() == 5
+    for p in s.places { assert p.rect.x + p.rect.w <= s.size.w - NEAR_ROOM - WINDOW_EDGE + 0.5 }
+    for p in s.near_places { assert p.rect.x >= s.size.w - WINDOW_EDGE - FACTS && p.rect.x + p.rect.w <= s.size.w - WINDOW_EDGE }
+    assert s.near_places[0].id == a && s.near_places[0].rect.y == PICTURES_TOP
+
+    // A click opens one of them, and back is where it was.
+    let first = s.near_places[0].rect
+    click(mut r, first.x + 20.0, first.y + 20.0)
+    turn(mut r, mut s)
+    assert opened(s) == a && s.from == .Some(first)
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    assert opened(s) == 0 && s.at == d && beside(s)[0] == "a.com"
+
+    // From one to the next: the menu of one of them shows what is like that.
+    let second = s.near_places[1].rect
+    assert s.near_places[1].id == c
+    point(mut r, second.x + 20.0, second.y + 20.0)
+    turn(mut r, mut s)
+    s.right_clicked = true
+    turn(mut r, mut s)
+    assert s.menu is .Save && subject_id(s) == c && s.over == 0
+    write(mut r, .Library, "s")
+    turn(mut r, mut s)
+    assert s.at == c && beside(s).contains("d.com") && !beside(s).contains("c.com")
+    // The same key puts it away.
+    write(mut r, .Library, "s")
+    turn(mut r, mut s)
+    assert s.near is .None && s.at == c && s.places[0].rect.w == wide
+
+    // Escape closes it before it lets go of the chosen one. So does its button.
+    write(mut r, .Library, "s")
+    turn(mut r, mut s)
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+    assert s.near is .None && s.at == c
+    write(mut r, .Library, "s")
+    turn(mut r, mut s)
+    let .Some(close) = place_on_screen(mut r, library_id().child("near").child("box").child("head").child("close")) else { return assert false }
+    click(mut r, close.x + 14.0, close.y + 14.0)
+    turn(mut r, mut s)
+    assert s.near is .None && s.at == c
+
+    // On a page it goes back to the library first.
+    tell(mut r, mut s, .Open { id: d, grow: false })
+    write(mut r, .Library, "s")
+    turn(mut r, mut s)
+    assert opened(s) == 0 && s.at == d && beside(s)[0] == "a.com"
+    // It looks past the filter and the search, and follows what changes in the library.
+    tell(mut r, mut s, .Search { text: "hero" })
+    assert titles_of(s) == ["b.com"] && beside(s)[0] == "a.com"
+    assert item_of(s, a) is .Some(_)
+    let _: Option<()> = try shelf.delete(a)
+    refresh(mut s)
+    turn(mut r, mut s)
+    assert beside(s)[0] == "c.com"
+    let _: Option<()> = try shelf.delete(d)
+    refresh(mut s)
+    turn(mut r, mut s)
+    assert s.near is .None
+
+    // There is nothing to compare in a save without a picture.
+    tell(mut r, mut s, .ShowAll)
+    s.at = empty
+    turn(mut r, mut s)
+    write(mut r, .Library, "s")
+    turn(mut r, mut s)
+    assert s.near is .None
+    tell(mut r, mut s, .OpenMenu { menu: .Save, at: .Some(0), fade: false })
+    assert ![row.label.clone() for row in menu_rows(s)].contains("Show similar")
+}

@@ -67,9 +67,13 @@ priv fn rows_for_save(s: App) -> Vec<MenuRow> {
         if s.file + 1 < all.len() { out.push(MenuRow { label: "Next picture", key: "↓", apart: !film, does: .NextFile }) }
     }
     let first = true
+    if has_picture(item) {
+        out.push(MenuRow { label: if shows_similar(s, item.id) { "Hide similar" } else { "Show similar" }, key: "S", apart: true, does: .Act(.Similar) })
+        first = false
+    }
     if link {
         if s.open is .None {
-            out.push(MenuRow { label: "Open page", key: "O", apart: true, does: .Act(.Page) })
+            out.push(MenuRow { label: "Open page", key: "O", apart: first, does: .Act(.Page) })
             first = false
         }
         out.push(MenuRow { label: "Copy link", key: "⌘C", apart: first, does: .Act(.Copy) })

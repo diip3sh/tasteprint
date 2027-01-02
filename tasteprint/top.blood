@@ -20,14 +20,14 @@ priv fn filters_id() -> ui.Id { library_id().child("top").child("filters") }
 fn draw_top(s: App, l: Look, mut v: ui.View<Msg>) {
     let lower = if notice_of(s) is .Some(_) { NOTICE } else { 0.0 }
     let solid = v.style(ui.Style { bg: .Some(l.page) })
-    v.col("behind", ui.Box { h: .Fixed(PICTURES_TOP + lower) }) { mut v =>
+    v.col("behind", ui.Box { w: .Fixed(shelf_wide(s)), h: .Fixed(PICTURES_TOP + lower) }) { mut v =>
         v.rect("solid", ui.Box { h: .Fixed(SOLID + lower), style: solid })
         fade(mut v, "fade", PICTURES_TOP - SOLID, true, true, l)
     }
     // What scrolls beneath it cannot be clicked there.
     v.on_input { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
-    let room = s.size.w - BESIDE_LIGHTS - BEFORE_SEARCH - AFTER_SEARCH - ROW - WINDOW_EDGE
-    v.row("top", ui.Box { h: .Fixed(TOP_BAR), align: .Center, pad: ui.Insets { left: BESIDE_LIGHTS, top: 0.0, right: WINDOW_EDGE, bottom: 0.0 } }) { mut v =>
+    let room = shelf_wide(s) - BESIDE_LIGHTS - BEFORE_SEARCH - AFTER_SEARCH - ROW - WINDOW_EDGE
+    v.row("top", ui.Box { w: .Fixed(shelf_wide(s)), h: .Fixed(TOP_BAR), align: .Center, pad: ui.Insets { left: BESIDE_LIGHTS, top: 0.0, right: WINDOW_EDGE, bottom: 0.0 } }) { mut v =>
         let used = draw_filters(s, room - SEARCH_LEAST, l, mut v)
         v.space()
         draw_search(s, std.num.clamp(room - used, SEARCH_LEAST, SEARCH), l, mut v)

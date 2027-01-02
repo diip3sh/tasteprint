@@ -1,0 +1,11 @@
+namespace mac
+
+test "a picture has a print, and a file that is none has not" {
+    provide { Films, Sight } {
+        let print = print_of(GIF)
+        assert print.len() == 768 * 4 && print.any({ byte => byte != 0 })
+        assert print_of(GIF) == print
+        assert print_of(FILM).is_empty()
+        assert print_of("$GIF.missing").is_empty()
+    }
+}

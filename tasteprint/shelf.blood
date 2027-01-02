@@ -8,7 +8,7 @@ const RING: f32 = 4.0
 fn library_id() -> ui.Id { ui.key("library") }
 fn grid_id() -> ui.Id { library_id().child("grid") }
 
-priv fn room_of(s: App) -> f32 { s.size.w - 2.0 * WINDOW_EDGE }
+priv fn room_of(s: App) -> f32 { shelf_wide(s) - 2.0 * WINDOW_EDGE }
 priv fn columns_of(s: App) -> u64 { columns(room_of(s), s.total, s.wish) }
 
 /// Where every save on show stands, the newest first.
@@ -92,7 +92,7 @@ priv fn draw_shelf(s: App, grown: f32, l: Look, mut v: ui.View<Msg>) {
     } else {
         // The ring reaches into the gaps, so the gaps between the boxes are smaller.
         let edge = WINDOW_EDGE - RING
-        v.scroll("grid", ui.Box { h: .Fill, pad: ui.Insets { left: edge, top: PICTURES_TOP + lower - RING, right: edge, bottom: edge } }) { mut v =>
+        v.scroll("grid", ui.Box { w: .Fixed(shelf_wide(s)), h: .Fill, pad: ui.Insets { left: edge, top: PICTURES_TOP + lower - RING, right: edge, bottom: edge } }) { mut v =>
             let cells = cells_of(s)
             v.row("columns", ui.Box { h: .Fixed(height_of(cells) + 2.0 * RING), gap: GAP - 2.0 * RING }) { mut v =>
                 for col in 0..columns_of(s) { draw_column(s, col, cells, PICTURES_TOP + lower - s.scrolled, grown, l, mut v) }
@@ -100,8 +100,9 @@ priv fn draw_shelf(s: App, grown: f32, l: Look, mut v: ui.View<Msg>) {
         }
     }
     draw_top(s, l, mut v)
+    if s.near is .Some(near) { draw_near(s, near, grown, l, mut v) }
     if notice is .Some((text, action)) {
-        v.col("notice", ui.Box { h: .Fill, pad: ui.Insets { left: WINDOW_EDGE, top: TOP_BAR, right: WINDOW_EDGE, bottom: 0.0 } }) { mut v =>
+        v.col("notice", ui.Box { w: .Fixed(shelf_wide(s)), h: .Fill, pad: ui.Insets { left: WINDOW_EDGE, top: TOP_BAR, right: WINDOW_EDGE, bottom: 0.0 } }) { mut v =>
             v.row("line", ui.Box { h: .Fixed(NOTICE), gap: 6.0, align: .Center }) { mut v =>
                 v.text("text", text, words(mut v, 13.0, PLAIN, l.second))
                 if action { text_action(mut v, "try", "Try again", l, .TryReader) }
@@ -137,7 +138,7 @@ fn notice_of(s: App) -> Option<(str, bool)> {
 priv fn draw_no_match(s: App, l: Look, mut v: ui.View<Msg>) {
     let place = if s.only.kind.is_empty() { "" } else { " in ${kind_filter(s.only.kind)}" }
     let text = if s.query.is_empty() { "Nothing$place." } else { "Nothing$place for “${s.query}”." }
-    v.col("nothing", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
+    v.col("nothing", ui.Box { w: .Fixed(shelf_wide(s)), h: .Fill, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
         v.text("text", text, words(mut v, 15.0, PLAIN, l.second))
         filled_button(mut v, "all", if s.only.kind.is_empty() { "Clear search" } else { "Look in all saves" }, ROW / 2.0, l, if s.only.kind.is_empty() { .ShowAll } else { .Show { kind: "" } })
     }
@@ -183,7 +184,7 @@ fn look_at_library(mut s: App, mut r: ui.app.Runner<Win, Msg>) -> bool {
         } else if s.total > 0 { again = look_at_shelf(mut s, mut lw) }
         if s.right_clicked {
             s.right_clicked = false
-            if save_under(s, x, y) is .Some(id) {
+            if (if is_beside(s, x) { similar_under(s, x, y) } else { save_under(s, x, y) }) is .Some(id) {
                 open_menu_at(mut s, id, x, y)
                 again = true
             }
@@ -205,12 +206,19 @@ priv fn spot_of(lw: ui.app.WindowSlot<Win, Msg>, spot: u32) -> Option<ui.Rect> {
 priv fn save_under(s: App, x: f32, y: f32) -> Option<i64> {
     if x < 0.0 || y < TOP_BAR { return .None }
     if s.open is .Some(item) { return if x < s.size.w - FACTS_ROOM { .Some(item.id) } else { .None } }
-    for place in s.places { if x >= place.rect.x && x < place.rect.x + place.rect.w && y >= place.rect.y && y < place.rect.y + place.rect.h { return .Some(place.id) } }
+    under(s.places, x, y)
+}
+
+priv fn similar_under(s: App, x: f32, y: f32) -> Option<i64> { if y < TOP_BAR { .None } else { under(s.near_places, x, y) } }
+
+priv fn under(places: Vec<Place>, x: f32, y: f32) -> Option<i64> {
+    for place in places { if x >= place.rect.x && x < place.rect.x + place.rect.w && y >= place.rect.y && y < place.rect.y + place.rect.h { return .Some(place.id) } }
     .None
 }
 
 priv fn look_at_shelf(mut s: App, mut lw: ui.app.WindowSlot<Win, Msg>) -> bool {
     look_at_top(mut s, lw)
+    look_at_near(mut s, lw)
     s.kind_at = .None
     let again = false
     let top = PICTURES_TOP + (if notice_of(s) is .Some(_) { NOTICE } else { 0.0 })
@@ -251,7 +259,7 @@ priv fn see_pointer(mut s: App, away: bool, x: f32, y: f32) -> bool {
     let (keys, over) = (s.by_keys, s.over)
     if s.pointer.x != x || s.pointer.y != y { s.by_keys = false }
     // An open menu covers the library. The card it belongs to stays as it is.
-    s.over = if !(s.menu is .None) { s.menu_for } else if away { 0 } else { save_under(s, x, y) ?? 0 }
+    s.over = if !(s.menu is .None) { if menu_beside(s) { 0 } else { s.menu_for } } else if away { 0 } else { save_under(s, x, y) ?? 0 }
     keys != s.by_keys || over != s.over
 }
 

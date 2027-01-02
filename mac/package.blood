@@ -1,6 +1,6 @@
 /// What the app needs from AppKit that Blood's `ui` does not have: a menu bar item, the clipboard's text
 /// before a field has focus, dark mode, Reduce Motion, Dock clicks, closing a window, whether a window can be seen, whether a
-/// shortcut is free, and films and GIFs that macOS keeps moving by itself.
+/// shortcut is free, films and GIFs that macOS keeps moving by itself, and what a picture looks like.
 Package {
     name: "mac"
     caps: []
@@ -181,6 +181,17 @@ Package {
             "flush",
             "setDisableActions:",
             "setAnimationDuration:",
+            // What a picture looks like.
+            "VNGenerateImageFeaturePrintRequest",
+            "setRevision:",
+            "setImageCropAndScaleOption:",
+            "VNImageRequestHandler",
+            "initWithURL:options:",
+            "performRequests:error:",
+            "results",
+            "data",
+            "length",
+            "getBytes:length:",
             // Only for the tests, which have no event loop.
             "NSRunLoop",
             "currentRunLoop",
@@ -188,6 +199,6 @@ Package {
             "NSDate",
             "dateWithTimeIntervalSinceNow:",
         ]
-        macos: Link { frameworks: ["AppKit", "AVFoundation", "Carbon", "CoreFoundation", "CoreGraphics", "ImageIO", "IOSurface", "QuartzCore"] }
+        macos: Link { frameworks: ["AppKit", "AVFoundation", "Carbon", "CoreFoundation", "CoreGraphics", "ImageIO", "IOSurface", "QuartzCore", "Vision"] }
     }
 }

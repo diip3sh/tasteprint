@@ -117,8 +117,15 @@ priv fn wanted(s: App) -> Vec<Want> {
             let item = s.items[at]
             let front = s.fronts[at]
             if !settled(item) || front.still.is_empty() { continue }
-            out.push(Want { path: front.still.clone(), capture: item.captures, high: pixels_for(shape_at(s, at), place.rect.w - 2.0) })
+            out.push(Want { path: front.still.clone(), capture: item.captures, high: pixels_for(shape_of(s, front), place.rect.w - 2.0) })
             if !front.face.is_empty() { out.push(Want { path: front.face.clone(), capture: item.captures, high: FACE_PIXELS, face: true, cut: front.cut }) }
+        }
+        let .Some(beside) = s.near else { continue }
+        for at in 0..std.num.min(s.near_places.len(), beside.items.len()) {
+            let rect = s.near_places[at].rect
+            if (rect.y < s.size.h && rect.y + rect.h > 0.0) != near { continue }
+            let front = beside.fronts[at]
+            out.push(Want { path: front.still.clone(), capture: beside.items[at].captures, high: pixels_for(shape_of(s, front), rect.w - 2.0) })
         }
     }
     out

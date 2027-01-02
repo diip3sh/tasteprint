@@ -618,6 +618,20 @@ priv fn menu_with_mouse(shelf: library.Library)
     turn(mut r, mut s)
     assert opened(s) == 0
 
+    // Once the menu is closed, a key is about the chosen save and no longer about the one the menu was on.
+    s.right_clicked = true
+    turn(mut r, mut s)
+    assert s.menu_for == second.id
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    s.at = first.id
+    turn(mut r, mut s)
+    assert s.menu is .None && subject_id(s) == first.id
+    press(mut r, .Library, ui.engine.EV_KEY, BACKSPACE, 1)
+    turn(mut r, mut s)
+    assert s.deleting && subject_id(s) == first.id
+    press(mut r, .Library, ui.engine.EV_KEY, ESCAPE)
+    turn(mut r, mut s)
+
     // The words are on the card under the pointer. After an arrow key they are on the chosen one, until it moves.
     point(mut r, second.rect.x + 40.0, second.rect.y + 40.0)
     turn(mut r, mut s)
@@ -793,6 +807,9 @@ fn place_on_screen(mut r: ui.app.Runner<Win, Msg>, id: ui.Id) -> Option<ui.Rect>
     found
 }
 
+/// The save that a key or the menu is about, or 0.
+fn subject_id(s: App) -> i64 { if subject(s) is .Some(item) { item.id } else { 0 } }
+
 /// The save whose page is open, or 0.
 fn opened(s: App) -> i64 { if s.open is .Some(item) { item.id } else { 0 } }
 
@@ -874,6 +891,19 @@ priv fn narrow_bar(shelf: library.Library)
             assert find.x >= right && find.w >= SEARCH_LEAST
             assert add.x >= find.x + find.w && add.x + add.w <= wide - WINDOW_EDGE + 0.5
         }
+        // What is similar takes its room from the library, and the bar gives way.
+        s.near = .Some(Near { id: s.items[0].id, name: "A heading that is a good deal longer than the room there is for it", revision: s.revision })
+        tell(mut r, mut s, .CloseMenu)
+        let .Some(find) = place_on_screen(mut r, bar.child("find")) else { return assert false }
+        let .Some(add) = place_on_screen(mut r, bar.child("add")) else { return assert false }
+        let head = library_id().child("near").child("box").child("head")
+        let .Some(name) = place_on_screen(mut r, head.child("name")) else { return assert false }
+        let .Some(close) = place_on_screen(mut r, head.child("close")) else { return assert false }
+        assert find.x >= BESIDE_LIGHTS && find.w >= SEARCH_LEAST
+        assert add.x >= find.x + find.w && add.x + add.w <= wide - NEAR_ROOM - WINDOW_EDGE + 0.5
+        assert name.x == wide - NEAR_ROOM + WINDOW_EDGE && close.x >= name.x + name.w && close.x + close.w == wide - WINDOW_EDGE
+        s.near = .None
+        tell(mut r, mut s, .CloseMenu)
     }
     // More shows the kind that was chosen in it, and still opens.
     let .Some(more) = place_on_screen(mut r, bar.child("filters").child("more")) else { return assert false }

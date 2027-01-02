@@ -1,0 +1,42 @@
+namespace mac
+
+/// Vision, which macOS has on board. Nothing leaves this Mac.
+pub extern service Sight {
+    @objc_class("VNGenerateImageFeaturePrintRequest") fn request_class() -> objc.ObjcClass
+    @objc("setRevision:") fn set_revision(request: Obj, revision: u64)
+    @objc("setImageCropAndScaleOption:") fn set_scaling(request: Obj, how: u64)
+    @objc_class("VNImageRequestHandler") fn handler_class() -> objc.ObjcClass
+    @objc("initWithURL:options:") fn init_handler(handler: Obj, url: Obj, options: Obj) -> Obj
+    @objc("performRequests:error:") fn perform(handler: Obj, requests: Obj, error: Option<Obj>) -> bool
+    @objc("results") fn results(request: Obj) -> Option<Obj>
+    @objc("data") fn data(print: Obj) -> Obj
+    @objc("length") fn length(data: Obj) -> u64
+    @objc("getBytes:length:") fn copy(data: Obj, @ptr mut into: [u8], length: u64)
+}
+
+/// The whole picture, squeezed into the square that Vision looks at. Cutting it would lose most of a long page.
+const SQUEEZE: u64 = 2
+
+/// What the picture in this file looks like, as 768 numbers of four bytes. The closer those of two pictures are, the
+/// more alike they look. Empty if it cannot be read.
+pub fn print_of(path: str) -> Vec<u8> needs { Films, Sight } {
+    let pool = Films.pool()
+    defer Films.drain(pool)
+    let out: Vec<u8> = []
+    let request = Films.make(Sight.request_class())
+    // Fixed, as the numbers of one revision mean nothing to another.
+    Sight.set_revision(request, 2)
+    Sight.set_scaling(request, SQUEEZE)
+    let requests = Films.make(Films.list_class())
+    Films.add(requests, request.raw)
+    let options = Films.make(Films.dictionary_class())
+    let handler = Sight.init_handler(Films.alloc(Sight.handler_class()), Films.file_url(Films.url_class(), name(path)), options)
+    if Sight.perform(handler, requests, .None) && Sight.results(request) is .Some(all) && Films.first(all) is .Some(print) {
+        let data = Sight.data(print)
+        let long = Sight.length(data)
+        out = std.Vec.zeroed_u8(long)
+        Sight.copy(data, mut out, long)
+    }
+    for made in [handler, options, requests, request] { Films.free(made) }
+    out
+}

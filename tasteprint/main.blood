@@ -28,7 +28,7 @@ pub fn main() -> u8
                 }
                 "save" => save(shelf, mut words)?
                 "search" => list(shelf, std.text.join(words, " "))?
-                "work" => work(shelf)?
+                "work" => provide { mac.Films, mac.Sight } { work(shelf)? }
                 "mcp" => serve(shelf)?
                 _ => {
                     std.sys.Stdio.eprintln(USAGE)
@@ -89,10 +89,12 @@ priv fn list(l: library.Library, query: str)
 /// Captures and then reads until nothing is waiting. Several of these can run at once, because each item is
 /// claimed by one. An item that was just saved comes before the reading of older ones.
 priv fn work(l: library.Library)
-    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process }
+    needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Process, mac.Films, mac.Sight }
     fails { sql.Error, std.sys.IoError, library.Error } {
     loop {
         while !(l.run_next({ job => capture.run(job) })? is .Nothing) {}
+        // All of them before the next reading, as one takes a hundredth of a second and a reading several.
+        while l.see_next({ path => mac.print_of(path) })? {}
         if !(l.read_next({ page => reader.read(page) })? is .Read(_)) { return }
     }
 }

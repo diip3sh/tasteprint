@@ -53,7 +53,7 @@ fn between(a: ui.Rect, b: ui.Rect, p: f32) -> ui.Rect {
 
 /// A box at a place of its own in the window.
 @inline
-priv fn at_place(mut v: ui.View<Msg>, key: str, r: ui.Rect, body: |mut ui.View<Msg>| -> ()) {
+fn at_place(mut v: ui.View<Msg>, key: str, r: ui.Rect, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.stack("box", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h) }) { mut v => body(mut v) }
     }
@@ -64,7 +64,7 @@ fn draw_growing(s: App, grown: f32, l: Look, mut v: ui.View<Msg>) {
     let moving = if s.open is .Some(_) { grown < 1.0 } else { grown > 0.0 }
     if !moving { return }
     let .Some(from) = s.from else { return }
-    let item = if s.open is .Some(open) { open.clone() } else if place_in(s, s.last) is .Some(at) { s.items[at].clone() } else { return }
+    let item = if s.open is .Some(open) { open.clone() } else if item_of(s, s.last) is .Some(shown) { shown } else { return }
     let r = between(from, stage(s, item), grown)
     at_place(mut v, "growing", r) { mut v =>
         framed(mut v, "picture", ui.Size { w: r.w, h: r.h }, 8.0, l.line, l.raised) { mut v, fit =>

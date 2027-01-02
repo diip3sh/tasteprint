@@ -74,18 +74,21 @@ priv fn post_card(e: library.Evidence) -> Option<u64> {
 /// There is a picture to show, and it is not about to be replaced.
 priv fn is_bare(s: App, at: u64) -> bool { !settled(s.items[at]) || s.fronts[at].still.is_empty() }
 
-priv fn shape_at(s: App, at: u64) -> f32 {
-    let shape = s.fronts[at].shape
+fn shape_of(s: App, front: Front) -> f32 {
+    let shape = front.shape
     if shape == 0.0 {
         shape = SCREEN
-        for p in s.pictures { if p.path == s.fronts[at].still && !(p.image is .None) { shape = p.shape } }
+        for p in s.pictures { if p.path == front.still && !(p.image is .None) { shape = p.shape } }
     }
     shape
 }
 
-/// How high a card is at this width: its picture in its own shape, within reason, or enough for its words.
+/// A picture in its own shape, within reason.
+fn picture_height(shape: f32, w: f32) -> f32 { (w / std.num.clamp(shape, TALLEST, WIDEST)).round() }
+
+/// How high a card is at this width: its picture, or enough for its words.
 fn card_height(s: App, at: u64, w: f32) -> f32 {
-    if !is_bare(s, at) { return (w / std.num.clamp(shape_at(s, at), TALLEST, WIDEST)).round() }
+    if !is_bare(s, at) { return picture_height(shape_of(s, s.fronts[at]), w) }
     let item = s.items[at]
     let usual = (w / SCREEN).round()
     let .Failed(why) = item.state else { return usual }
@@ -107,10 +110,15 @@ fn draw_card(s: App, c: Cell, grown: f32, l: Look, mut v: ui.View<Msg>) {
         v.on_click(.Open { id, grow: true })
         v.describe(if chosen { ui.SELECTED } else { 0 }, spoken(item, s.fronts[c.item].mark, waited(s, id)))
         // Its picture is still on the way.
-        if grown > 0.0 && id == s.last { return v.spacer("picture", .Fixed(c.w), .Fixed(c.h)) }
+        if grown > 0.0 && !s.last_near && id == s.last { return v.spacer("picture", .Fixed(c.w), .Fixed(c.h)) }
         let size = ui.Size { w: c.w, h: c.h }
         v.stack("front", ui.Box { w: .Fixed(c.w), h: .Fixed(c.h) }) { mut v => if is_bare(s, c.item) { draw_bare(s, c.item, size, l, mut v) } else { draw_front(s, c.item, size, l, mut v) } }
     }
+    hear_menu(mut v, id)
+}
+
+/// The right button, or Control and a click, on what was just drawn.
+fn hear_menu(mut v: ui.View<Msg>, id: i64) {
     v.on_input { move e => match e.kind {
         .Down { button, .. } => if button is .Right || e.mods.ctrl { .Send(Msg.MenuFor { id, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
         _ => .Pass
@@ -127,7 +135,7 @@ priv fn at_edges(mut v: ui.View<Msg>, key: str, size: ui.Size, right: bool, bott
 priv fn draw_front(s: App, at: u64, size: ui.Size, l: Look, mut v: ui.View<Msg>) {
     let item = s.items[at]
     let front = s.fronts[at]
-    let shape = shape_at(s, at)
+    let shape = shape_of(s, front)
     let shown = picture(s, item, front.still, pixels_for(shape, size.w - 2.0))
     framed(mut v, "picture", size, CORNER, l.line, l.raised) { mut v, fit =>
         if shown is .Some(p) && p.image is .Some(image) { cover(mut v, "cover", fit, image, p.shape) }

@@ -15,7 +15,7 @@ import base64, pathlib, re, subprocess, sys
 ORDER = [("widget-5", 16), ("global", 16), ("album", 16), ("smartphone-2", 16), ("box-minimalistic", 16), ("clapperboard-play", 16),
          ("text-square", 16), ("crown-minimalistic", 16), ("palette-round", 16), ("ruler-pen", 16), ("document-text", 16), ("bookmark", 16),
          ("round-alt-arrow-down", 16), ("round-arrow-right-up", 28), ("play", 16), ("gallery-round", 16), ("play", 18),
-         ("round-arrow-right-up", 28), ("add-circle", 28), ("round-arrow-left", 28), ("menu-dots-circle", 28)]
+         ("round-arrow-right-up", 28), ("add-circle", 28), ("round-arrow-left", 28), ("menu-dots-circle", 28), ("close-circle", 28)]
 CELL = 28
 here = pathlib.Path(__file__).parent
 art = here.parents[2] / "tasteprint" / "art.blood"

@@ -1,0 +1,56 @@
+namespace library
+
+/// A captured link with a picture, and what an agent says it is.
+priv fn pictured(link: str, kind: str, tags: Vec<str>) -> i64 needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError, Error } {
+    let id = shelf().add_link(link, "")?.id()
+    let _ = shelf().run_next({ job => one_shot(job) })?
+    let _ = shelf().read_next({ _ => .Read(Reading { kind: kind.clone(), tags: tags.clone() }) })?
+    id
+}
+
+/// Two numbers, as bytes.
+priv fn print(x: f32, y: f32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for n in [x, y] { for at in [0u32, 8, 16, 24] { out.push((n.to_bits() >> at & 0xFFu32).to_u8()) } }
+    out
+}
+
+priv fn like(id: i64) -> Vec<i64> needs { sql.Db } fails { sql.Error, Error } { [item.id for item in shelf().similar(id, 10)?] }
+
+test "what looks the same and is the same comes first, and then one or the other" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let toast = pictured("example.com/1", "component", ["toast", "dark"])?
+        let other_look = pictured("example.com/2", "component", ["toast", "light"])?
+        let other_thing = pictured("example.com/3", "website", ["hero", "dark"])?
+        let neither = pictured("example.com/4", "website", ["hero", "light"])?
+        let twin = pictured("example.com/5", "component", ["toast", "dark"])?
+        // Nobody has looked yet, so only the labels count.
+        assert like(toast)? == [twin, other_look, other_thing]
+        let seen: Vec<str> = []
+        while shelf().see_next({ path =>
+            seen.push(path.clone())
+            if path.contains("/$other_look/") || path.contains("/$neither/") { print(0.1, 1.0) } else { print(1.0, 0.1) }
+        })? {}
+        assert seen.len() == 5 && seen[0] == shelf().shot(twin, 0)
+        assert like(toast)? == [twin, other_thing, other_look, neither]
+        assert [item.id for item in shelf().similar(toast, 1)?] == [twin]
+        shelf().delete(twin)?
+        assert !like(toast)?.contains(twin)
+        assert shelf().similar(twin, 10)?.is_empty()
+    }
+}
+
+test "a picture is looked at once, and again after a new capture" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = pictured("example.com/1", "component", [])?
+        // One that cannot be read is not tried over and over.
+        assert shelf().see_next({ _ => [] })?
+        assert !shelf().see_next({ _ => [] })?
+        shelf().retry(id)?
+        // While it waits it is left alone.
+        assert !shelf().see_next({ _ => [] })?
+        let _ = shelf().run_next({ job => one_shot(job) })?
+        assert shelf().see_next({ _ => print(1.0, 0.0) })?
+        assert !shelf().see_next({ _ => [] })?
+    }
+}

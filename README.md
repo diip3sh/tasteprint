@@ -123,6 +123,8 @@ and it is yours.
 
 - **Filter by kind:** website, gallery, app, component, motion, type, brand, graphic, tool or article.
 - **Search** covers notes, headings, tags, fonts, links and the words on the page.
+- **Find similar saves:** right-click a save and choose Show similar, or press S. The saves most like it open beside the
+  library, the closest first. Right-click one of those to go on from there.
 - **Save from the library** by pasting a link into the search box, or with the + button.
 - **Save the same link again** and your new note is added to the one you wrote before.
 
@@ -172,6 +174,7 @@ The ones to know are **⇧⌘K** to save from any app, **/** to search, and **�
 | Key | What it does |
 | --- | --- |
 | E, C, T | Edit the note, the kind or the tags |
+| S | Show similar saves, or hide them |
 | O | Open the page |
 | ⌘C | Copy the link |
 | ⇧⌘C | Copy for Claude |
