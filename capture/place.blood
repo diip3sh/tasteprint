@@ -103,6 +103,17 @@ priv fn place(link: str) -> Place {
     .Page
 }
 
+/// Did the site lead from the one piece of work this link is about to a page without it? Pinterest answers now and
+/// then with its start page.
+priv fn leads_away(link: str, landed: str) -> bool {
+    let .Piece(_) = place(link) else { return false }
+    if landed.is_empty() || place(landed) != .Page { return false }
+    let url = std.url.parse(link) catch { std.Malformed { .. } => return false }
+    let parts = [part.clone() for part in url.path.split("/") if !part.is_empty()]
+    // Some sites move a work to an address that this file does not know, but its name stays in there.
+    !landed.contains(parts[parts.len() - 1])
+}
+
 /// Where to ask the site what this link is about.
 priv fn described(link: str) -> Option<str> {
     let url = std.url.parse(link) catch { std.Malformed { .. } => return .None }

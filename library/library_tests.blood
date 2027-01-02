@@ -47,6 +47,36 @@ test "the same page is saved once and keeps both notes" {
     }
 }
 
+test "one post on X is one save, whoever shared its link" {
+    for link in [
+        "https://x.com/someone/status/2137016254086942912?P7=tyoM&s=20", "x.com/someone/status/2137016254086942912?s=46&t=abc"
+        "https://twitter.com/someone/status/2137016254086942912", "https://mobile.twitter.com/someone/status/2137016254086942912/photo/2"
+        "https://www.x.com/someone/status/2137016254086942912/video/1#m"
+    ] { assert clean_link(link)? == "https://x.com/someone/status/2137016254086942912" }
+    // Only posts, and only on X.
+    assert clean_link("x.com")? == "https://x.com/"
+    assert clean_link("https://x.com/status")? == "https://x.com/status"
+    assert clean_link("https://x.com/search?q=type&s=20")? == "https://x.com/search?q=type&s=20"
+    assert clean_link("https://x.com/someone/status/new?a=1")? == "https://x.com/someone/status/new?a=1"
+    assert clean_link("https://notx.com/a/status/12?s=20")? == "https://notx.com/a/status/12?s=20"
+}
+
+test "a link saved under older rules is still the same page" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let id = shelf().add_link("https://x.com/someone/status/12", "first")?.id()
+        let old = "https://x.com/someone/status/12?9W=Tr0z&s=20"
+        let _ = sql"UPDATE items SET url = $old WHERE id = $id".exec()?
+        assert shelf().add_link("https://x.com/someone/status/12?I9=cMaT&s=20", "second")? == .Existing(id)
+        assert shelf().add_new_link("https://twitter.com/someone/status/12", "")? == .Existing(id)
+        assert (shelf().saved("https://x.com/someone/status/12") ?? .None) is .Some(_)
+        assert shelf().add_link("https://x.com/someone/status/13", "")? is .New(_)
+        assert shelf().get(id)?.note == "first\nsecond"
+        // The link itself stays as it was saved.
+        assert shelf().get(id)?.source == .Link(old)
+        assert size()? == 2
+    }
+}
+
 test "an agent that saves a link again leaves the note alone" {
     provide { std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
         let noted = shelf().add_link("https://example.com/a", "mine")?.id()

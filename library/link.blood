@@ -1,6 +1,7 @@
 namespace library
 
-/// Accepts what people paste (`example.com/page`) and drops tracking, so the same page is saved once.
+/// Accepts what people paste (`example.com/page`) and drops tracking, so the same page is saved once. A rule added here
+/// counts for older saves as well: `known` cleans their links before it compares them.
 pub fn clean_link(pasted: str) -> str fails { Error } {
     let text = pasted.trim()
     let full = if text.contains("://") { text.clone() } else { "https://$text" }
@@ -8,6 +9,8 @@ pub fn clean_link(pasted: str) -> str fails { Error } {
     let is_web = url.scheme == "http" || url.scheme == "https"
     let is_host = url.host.contains(".") || url.host == "localhost"
     if !is_web || !is_host || text.contains(" ") { fail .NotALink(text) }
+
+    if x_post(url.host, url.path) is .Some(post) { return post.clone() }
 
     let kept: Vec<str> = []
     if url.query is .Some(query) {
@@ -21,6 +24,21 @@ pub fn clean_link(pasted: str) -> str fails { Error } {
     let query = if url.query is .Some(q) { "?$q" } else { "" }
     let fragment = if url.fragment is .Some(f) { "#$f" } else { "" }
     "${url.scheme}://${url.host}$port${url.path}$query$fragment"
+}
+
+/// The address of a post on X, which its number ends. What X adds to it says who shared it, under names that change from
+/// one link to the next, or which picture of the post was open.
+priv fn x_post(host: str, path: str) -> Option<str> {
+    if !["x.com", "twitter.com"].any({ name => host == name || host.ends_with(".$name") }) { return .None }
+    let parts = [part.clone() for part in path.split("/") if !part.is_empty()]
+    for at in 1..parts.len() {
+        let number: Option<u64> = try std.num.parse_u64(parts[at])
+        if parts[at - 1] == "status" && number is .Some(_) {
+            parts.truncate(at + 1)
+            return .Some("https://x.com/${std.text.join(parts, "/")}")
+        }
+    }
+    .None
 }
 
 priv fn is_tracking(key: str) -> bool {

@@ -73,6 +73,12 @@ captures from before `media` have nothing else.
   `start_worker()`, which starts a `tasteprint work` that outlives it and ends when nothing waits.
 - **Several workers can run at once.** Each item is claimed by one. Claims expire, so a crash cannot lose an item.
 - **A capture is all or nothing.** It writes into a scratch folder, and the files move into place when it succeeds.
+- **Another page than the one asked for is a failed capture.** Pinterest now and then answers a pin with its start page.
+  `check_arrival` compares where the browser ended up with the link, and so the last good capture stays. It only does
+  this for links to one piece of work, because other pages may move.
+- **One page is one save.** `clean_link` drops what sharing adds to a link. On X that is everything behind the number of
+  the post, because X changes the names it uses. Older saves keep their links as they were. `known` cleans those before it
+  compares them, so a new rule needs no change to the library.
 - **Each page is drawn in its own process**, which has 90 seconds. A page that hangs does not reach the app.
 - **A page cannot start other apps.** WebKit would have macOS open any address it cannot show, such as `someapp://`, without
   asking. `on_action` in `web.blood` only lets a page go to addresses that WebKit shows itself.

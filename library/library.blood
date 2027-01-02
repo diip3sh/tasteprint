@@ -312,6 +312,7 @@ pub fn Library.add_link(l: Library, pasted: str, note: str) -> Added
 pub fn Library.add_new_link(l: Library, pasted: str, note: str) -> Added
     needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
     let url = clean_link(pasted)?
+    if known(url)? is .Some(id) { return .Existing(id) }
     let why = note.trim()
     let now = now_s()
     let added = sql"INSERT INTO items (url, note, created_at, state) VALUES ($url, $why, $now, 'queued')
@@ -325,6 +326,19 @@ pub fn Library.add_new_link(l: Library, pasted: str, note: str) -> Added
 
 @derive(sql.Row, Copy)
 priv struct Id { id: i64 }
+
+@derive(sql.Row)
+priv struct Address { id: i64, url: str }
+
+/// The item that holds this clean link. Older items keep theirs as `clean_link` left it back then.
+priv fn known(url: str) -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    let same = sql"SELECT id FROM items WHERE url = $url".query_opt<Id>()?
+    if same is .Some(row) { return .Some(row.id) }
+    for row in sql"SELECT id, url FROM items WHERE url IS NOT NULL ORDER BY id".query_as<Address>()? {
+        if (try clean_link(row.url)) is .Ok(clean) && clean == url { return .Some(row.id) }
+    }
+    .None
+}
 
 /// Queues an image. Its bytes are on disk before the row is visible to a worker.
 pub fn Library.add_image(l: Library, bytes: Vec<u8>, note: str) -> Added
@@ -354,8 +368,7 @@ pub fn Library.get(l: Library, id: i64) -> Item needs { sql.Db } fails { sql.Err
 /// The item this link was saved as, if it was.
 pub fn Library.saved(l: Library, pasted: str) -> Option<Item> needs { sql.Db } fails { sql.Error, Error } {
     let url = clean_link(pasted)?
-    let row = sql"SELECT * FROM shelf WHERE url = $url".query_opt<Row>()?
-    if row is .Some(found) { .Some(found.into_item()) } else { .None }
+    if known(url)? is .Some(id) { .Some(l.get(id)?) } else { .None }
 }
 
 /// How many items there are.

@@ -200,6 +200,7 @@ and what it reads is sent to the company that runs it.
 | ⇧⌘K does nothing | Another app may be using it, and the library window says so. Quit that app, or save with the popsicle in the menu bar. |
 | No headings or tags | These need macOS 27 with Apple Intelligence on. Everything else works without them. |
 | The picture shows a cookie notice or did not load | Press R to capture the page again. If that doesn't help, copy a screenshot and save that instead. |
+| A save says the site showed another page | The post or pin may be gone, or the site was busy. Press R to try again. The last good picture stays until that works. |
 | Homebrew refuses to update | If you had Magpie, follow [the steps for its new name](#install). |
 | Claude can't find your saves | Start a new Claude session after connecting it. |
 

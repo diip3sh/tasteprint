@@ -16,6 +16,20 @@ test "a link says what it points at" {
     assert place("not a link") == .Page
 }
 
+test "a site that shows another page than the one asked for is noticed" {
+    let pin = "https://in.pinterest.com/pin/424112489894679416/"
+    assert leads_away(pin, "https://in.pinterest.com/ideas/")
+    assert leads_away(pin, "https://www.pinterest.com/")
+    assert !leads_away(pin, pin)
+    // The same pin on another of its sites, and the one it was copied from.
+    assert !leads_away(pin, "https://www.pinterest.com/pin/424112489894679416/?mt=login")
+    assert !leads_away(pin, "https://in.pinterest.com/pin/299911656440231319/")
+    // Instagram also keeps a post under the name of who wrote it.
+    assert !leads_away("https://www.instagram.com/p/CUbHfhpswxt/", "https://www.instagram.com/someone/p/CUbHfhpswxt/")
+    // Any other page may lead wherever it likes.
+    assert !leads_away("https://example.com/old", "https://example.com/")
+}
+
 test "a Figma link keeps its kind, its key and the frame it points at" {
     let whole = place("https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Dither?node-id=0-1&p=f")
     assert whole == .Canvas(Sheet { kind: "design", key: "AbCdEfGhIjKlMnOpQrStUv", node: "0-1" })

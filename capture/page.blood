@@ -29,7 +29,7 @@ priv fn render_in(view: View, url: str, out: str) -> library.Evidence needs { Pa
     // Short links and shared links lead somewhere else, which may be a place Tasteprint knows.
     let landed = place(seen.link)
     if landed != place(url) && store(view, landed, seen.link, out)? is .Some(evidence) { return evidence.clone() }
-    if is_wall(seen, url) { fail .Because("the site only shows that to people who sign in") }
+    check_arrival(seen, url)?
     let form = if landed is .Piece(known) { known.clone() } else if landed is .Film { .. } { "video" } else { seen.form.clone() }
     if !form.is_empty() {
         // Some sites give search engines another title than they give people.
@@ -63,8 +63,8 @@ priv fn draw_page(view: View, link: str, out: str) -> library.Evidence needs { P
     wait_for(SETTLE_AFTER_LOAD_MS, || false)
     let _ = view.script(TIDY)?
     walk(view)?
-    // Some pages only turn into a login page once their scripts have run.
-    if is_wall(look(view, false)?, link) { fail .Because("the site only shows that to people who sign in") }
+    // Some pages only turn into a login page, or lead to another one, once their scripts have run.
+    check_arrival(look(view, false)?, link)?
     let plan = std.json.decode<Stops>(view.script("(() => { const LIMIT = $MAX_SHOTS; $SCROLLER return ${SECTIONS}; })()")?) catch {
         _ => fail .Because("the page could not be read")
     }

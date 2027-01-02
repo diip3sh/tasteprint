@@ -76,6 +76,12 @@ priv fn is_wall(seen: Seen, link: str) -> bool {
     false
 }
 
+/// Fails if the site answered with something else than what was asked for.
+priv fn check_arrival(seen: Seen, link: str) fails { Problem } {
+    if is_wall(seen, link) { fail .Because("the site only shows that to people who sign in") }
+    if leads_away(link, seen.link) { fail .Because("the site showed another page instead") }
+}
+
 /// Stores the one work a page is about, without the page. `.None` if there is nothing on it to take.
 priv fn store_piece(view: View, seen: Seen, form: str, link: str, out: str) -> Option<library.Evidence>
     needs { Page } fails { Problem, image.Error, std.sys.IoError } {
