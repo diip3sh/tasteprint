@@ -1,12 +1,8 @@
-**Similar saves side by side, and Claude finds more of what you saved**
-- Right-click a save and choose Show similar, or press S. The saves most like it open at the right, the closest first. Right-click one of those to go on from there. It all happens on your Mac.
-- Claude and other agents find far more. They get every save that fits some of their words, the best first, and not only saves that have every word.
-- Headings, kinds and tags of new saves are more accurate.
-- A Pinterest save no longer takes in other people's pins from the same page.
-- Fixed: after you closed a right-click menu, a key such as E or ⌘⌫ could act on that save and not on the one you had chosen.
+**Good pictures stay, and a post on X is saved once**
+- Fixed: Pinterest now and then shows its start page instead of a pin, and that took the place of a good picture. Now the good one stays, and the save tells you what happened. Press R to try again.
+- Fixed: the same post on X could be saved twice, because X gives every link it shares another ending. This also works for posts you saved before.
 
-A Pinterest save from before may still show someone else's pin. Open it and press R to capture it again.
-Agents that are already running get the new search once you restart them.
+Agents that are already running get the new version once you restart them.
 
 Install: `brew install --cask @OWNER@/tap/tasteprint`
 Update: `brew update && brew upgrade --cask tasteprint`
