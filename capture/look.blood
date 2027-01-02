@@ -257,9 +257,19 @@ const LOOK: str = r##"(() => {
     while (!large(box) && box.parentElement && box.parentElement !== document.body && box.parentElement.textContent.length < most) box = box.parentElement;
     return box;
   })();
+  // A picture that leads to another page of the same kind is another work, such as the pins around a pin. Pinterest
+  // also shows visitors pins that lead nowhere until they sign up.
+  const isOther = (el) => {
+    if (el.closest('[data-test-id^="gated-pin"]')) return true;
+    const link = el.closest("a[href]");
+    if (link?.host !== location.host) return false;
+    const [mine, its] = [location, link].map((at) => at.pathname.split("/").filter(Boolean));
+    const both = Math.min(mine.length, its.length);
+    return its[0] === mine[0] && its.slice(0, both).join("/") !== mine.slice(0, both).join("/");
+  };
   for (const el of near?.querySelectorAll("img, video") ?? []) {
     const box = el.getBoundingClientRect(), css = getComputedStyle(el);
-    if (box.width < 240 || box.height < 160 || css.visibility === "hidden" || el.closest("header, footer, nav")) continue;
+    if (box.width < 240 || box.height < 160 || css.visibility === "hidden" || el.closest("header, footer, nav") || isOther(el)) continue;
     shown.push({ el, area: box.width * box.height, top: box.top + scrollY, left: box.left });
   }
   const most = Math.max(0, ...shown.map((s) => s.area));

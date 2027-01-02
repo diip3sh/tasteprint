@@ -180,6 +180,37 @@ test "a match in the note comes before a match in the link, and any word is bett
     }
 }
 
+/// A page that an agent described.
+priv fn described(at: i64, tags: Vec<str>, said: str) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
+    let id = shelf().add_link("example.com/$at", "")?.id()
+    shelf().annotate(id, tags, said)?
+    id
+}
+
+priv fn ids_for(query: str, limit: i64) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    [item.id for item in shelf().find(query, limit)?]
+}
+
+test "an agent gets what fits the most words first, and then what fits some" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.MemoryWith(migrations: migrations()) } {
+        let dark = described(1, ["toast", "dark"], "Made for a product")?
+        let both = described(2, ["toast", "notification"], "")?
+        let plain = described(3, ["toast"], "")?
+        let other = described(4, ["footer"], "Links for a studio")?
+        assert ids_for("toast notification", 10)? == [both, plain, dark]
+        assert ids_for("toast notification", 1)? == [both]
+        // Someone who types wants the list to get shorter.
+        assert [item.id for item in shelf().search("toast notification", 10)?] == [both]
+        // `for` is in more items than `footer`, so it says less.
+        assert ids_for("footer for", 10)? == [other, dark]
+        assert ids_for("", 10)? == [other, plain, both, dark]
+        assert ids_for("zebra", 10)?.is_empty()
+        // What is tagged as a footer comes before a newer page that only mentions one.
+        let mentions = described(5, ["hero"], "Has a small footer")?
+        assert ids_for("footer", 10)? == [other, mentions]
+    }
+}
+
 test "evidence written before media existed still reads" {
     let old = std.json.decode<Evidence>("{\"title\":\"Linear\",\"shots\":2}")?
     assert old.title == "Linear"

@@ -85,6 +85,13 @@ captures from before `media` have nothing else.
 - **A guess that you agreed with is not your own words.** Tab takes the reading's `keep` as the note and sets `guessed`.
   Search ranks it right after your words, the profile lists it apart, and the MCP server calls it `accepted`. The first
   change to it clears the mark. The app shows the same: only what you wrote is bold.
+- **You and an agent search differently.** Someone who types wants a shorter list, so `search` lets through what has every
+  word, and only takes what has any of them when nothing has all. An agent asks once, in more words than a save has, and
+  reads what it gets. So `find` takes everything that has any word and puts what has the most first. A rare word counts
+  for more than one that many saves have, and a word in a tag, heading or note for twice one in a description. This is
+  why a save that has more of the words can come before one with a note.
+- **On Pinterest a page holds other people's pins as well.** A picture that leads to another page of the same kind is not
+  part of this one, and neither is a tile that only works after signing up. `look.blood` leaves both out.
 - **Captured text is untrusted.** The MCP server labels it as reference material, not instructions. The model's answers
   about it are checked too: kind and tags must be from the lists in `reader`, and the rest is short text that is only shown.
 - **Nothing is sent out to be read.** `reader` always asks for `--model system`, the one on this Mac. If Apple's terms are
@@ -131,12 +138,17 @@ What needs a window or has to see what was drawn happens after each turn, in `af
 
 ## Asking a small model
 
-What `reader` does was found by trying it on about thirty pages and comparing the answers with the pictures.
+What `reader` does was found by trying it on about seventy saves and comparing the answers with the pictures.
 
-- Five short questions do much better than one long one. The kind is asked in long words ("screens of an app in use"),
+- Six short questions do much better than one long one. The kind is asked in long words ("screens of an app in use"),
   because with short ones everything is a website.
-- Tags come from a fixed list, so one idea always has one name. It has no tag that the model gets wrong more often than
-  right. Dark, light, colourful, monochrome, mono type and video are measured from the capture instead of asked.
+- A picture that someone posted is described from the picture, and the words with it are only a hint. On Pinterest the
+  title is the name of a board and the author is who saved it, so those are left out. Led by the words, the model wrote
+  headings about the board.
+- Tags come from a fixed list, so one idea always has one name. Asked for every tag that fits, it ticks most of the list:
+  "centred" and "card grid" were almost never right. So it names one main part and one look.
+- It calls nearly everything minimal, and a gradient. Both stay on the list so that it has somewhere to put them, and the
+  code drops the answer. Minimal, dark, light, colourful, monochrome, mono type and video are measured instead.
 - `fm` enforces lists and their lengths, but not the length of a text, so the code cuts those.
 - It takes pictures and no videos, so a video is shown as all its frames, in the order they are played. Told that they
   are frames of one video, it writes about "a series of screenshots" and how the camera moves, so it is not told. Of eight

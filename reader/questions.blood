@@ -49,6 +49,18 @@ priv fn what_question() -> Question {
 /// Follows the page's words.
 const WHAT_PROMPT: str = "What is it?"
 
+/// The same about a picture that someone posted. The words with it were often written about something else, or only
+/// say what the site is for.
+priv fn picture_question() -> Question {
+    ask_for("You name what is in a picture for a library of interface and graphic design. The picture decides.", [
+        ("what", text("What the picture shows: the type of interface or artwork and what it is for, in one plain sentence"))
+        ("kind", one_of([asked.clone() for (asked, _) in kinds()], "What kind of thing it is"))
+    ])
+}
+
+const PICTURE_PROMPT: str = "What is this?"
+const HINT: str = "Someone wrote this with it, perhaps about something else:"
+
 /// How a kind is put to the model, and its name in the library. Asked with the short names,
 /// it calls everything a website, because every screenshot is of one.
 priv fn kinds() -> Vec<(str, str)> {
@@ -75,40 +87,91 @@ priv fn heading_question() -> Question {
     ])
 }
 
-priv fn tags_question() -> Question {
-    let list = "{\"type\":\"array\",\"minItems\":1,\"maxItems\":$MOST_TAGS,\"items\":{\"type\":\"string\",\"enum\":${std.json.encode([put_to_model(tag) for tag in tags()])}},\"description\":\"The most striking first. Only what the picture clearly shows\"}"
-    ask_for("You tag design references by how they look.", [("tags", list)])
+/// Asked for several, it fills up with parts that are not there. What it lists first is no better than one answer.
+priv fn part_question() -> Question {
+    let choices = [asked.clone() for (asked, _) in parts()]
+    choices.push("whole web page")
+    choices.push("something else")
+    ask_for("You sort pictures into a design library by what they show.", [("part", one_of(choices, "The one thing the picture is about"))])
 }
 
-const TAGS_PROMPT: str = "Tag what is striking in the picture."
+const PART_PROMPT: str = "What is the picture about?"
 
-/// Asked for more, it fills up with tags that are not true.
-const MOST_TAGS: u64 = 3
-
-/// Every tag the model can give, so that one idea always has one name. Left out on purpose: what a still cannot show,
-/// such as hover effects, and what this model sees where it is not, such as sidebars, forms and serifs.
-/// Dark, light, colourful, monochrome, mono type and video are measured instead.
-priv fn tags() -> Vec<str> {
+/// How a part is put to the model, and its tag. Left out on purpose: what this model sees where it is not, such as
+/// footers, cards, logos and lists.
+priv fn parts() -> Vec<(str, str)> {
     [
-        // Style
-        "minimal", "editorial", "brutalist", "retro", "pixel-art", "glass", "illustrated", "photographic", "3d-render"
-        "hand-drawn", "swiss", "futuristic", "luxurious", "skeuomorphic"
-        // Layout
-        "card-grid", "icon-grid", "bento", "single-column", "centred"
-        // Components
-        "dialog", "toast", "tabs", "table", "chart", "carousel", "pricing", "player", "code-block", "dashboard"
-        "gallery", "type-specimen", "timeline", "map", "chat", "calendar"
-        // Mood
-        "calm", "playful", "bold", "elegant", "technical", "warm", "nostalgic"
-        // Technique
-        "large-type", "gradient", "texture", "data-visualisation", "whitespace", "dense", "accent-colour", "line-icons"
-        "long-text"
+        ("button", "button")
+        ("on/off switch", "toggle")
+        ("slider", "slider")
+        ("number counter", "stepper")
+        ("form or input field", "form")
+        ("search field", "search")
+        ("AI prompt box", "prompt-box")
+        ("chat messages", "chat")
+        ("toolbar", "toolbar")
+        ("sidebar", "sidebar")
+        ("navigation bar", "navigation")
+        ("tabs", "tabs")
+        ("status labels", "status-badge")
+        ("notification or toast", "toast")
+        ("dialog window", "dialog")
+        ("tooltip or popover", "popover")
+        ("table", "table")
+        ("chart or graph", "chart")
+        ("timeline", "timeline")
+        ("video or audio editor", "video-editor")
+        ("music or video player", "player")
+        ("loading indicator", "loader")
+        ("clock, timer or time zones", "clock")
+        ("calendar", "calendar")
+        ("file upload", "file-upload")
+        ("settings panel", "settings")
+        ("small widget", "widget")
+        ("photo gallery", "gallery")
+        ("brand board", "brand-board")
+        ("hero section of a website", "hero")
+        ("prices or plans", "pricing")
+        ("questions and answers", "faq")
+        ("portfolio of a designer", "portfolio")
+        ("map", "map")
+        ("code", "code-block")
+        ("poster or banner", "poster")
+        ("lettering as the main thing", "typography")
+        ("drawn illustration", "illustrated")
+        ("photograph", "photographic")
     ]
 }
 
-/// The words that a tag is asked with. "Illustrated" also gets photos, and these two do not.
-priv fn put_to_model(tag: str) -> str {
-    match tag { "illustrated" => "drawn illustration", "photographic" => "photograph", _ => tag.clone() }
+priv fn look_question() -> Question {
+    let choices = std.json.encode([asked.clone() for (asked, _) in looks()])
+    let list = "{\"type\":\"array\",\"minItems\":1,\"maxItems\":1,\"items\":{\"type\":\"string\",\"enum\":$choices},\"description\":\"The most striking first. Only what the picture clearly shows\"}"
+    ask_for("You tag design references by how they look.", [("tags", list)])
+}
+
+const LOOK_PROMPT: str = "Tag what is striking in the picture."
+
+/// How a look is put to the model, and its tag. Those without a tag have to be there, because it gives them to ordinary
+/// interfaces, which would get another one instead. Asked to choose one and not for a list of one, it calls everything
+/// an illustration. Moods and layouts are left out: it was wrong about most of them.
+/// Dark, light, colourful, monochrome, minimal, mono type and video are measured instead.
+priv fn looks() -> Vec<(str, str)> {
+    [
+        ("minimal", "")
+        ("editorial", "editorial")
+        ("pixel art or dots", "pixel-art")
+        ("frosted glass", "glass")
+        ("drawn illustration", "illustrated")
+        ("photograph", "photographic")
+        ("3D render", "3d-render")
+        ("hand-drawn", "hand-drawn")
+        ("looks like a real object", "skeuomorphic")
+        ("colour gradient", "")
+        ("very large type", "large-type")
+        ("playful", "playful")
+        ("thin line drawing", "line-art")
+        ("one accent colour", "accent-colour")
+    ]
 }
 
 /// Saying first what is there keeps the advice about this picture. Without the tags in sight, it does not invent parts.

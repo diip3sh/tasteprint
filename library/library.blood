@@ -363,6 +363,54 @@ pub fn Library.search(l: Library, query: str, limit: i64, only: Filter = Filter 
     if !every.is_empty() || words.len() == 1 { every } else { matching(prefixes, words, limit, only)? }
 }
 
+/// The same for an agent. Someone who types narrows a list down, so there every word counts. An agent asks once, in
+/// more words than any item has, and picks from what it gets. So this is everything that fits any of the words, and
+/// what fits the most of them comes first. A word that many items have, such as `for`, says little.
+pub fn Library.find(l: Library, query: str, limit: i64, only: Filter = Filter {}) -> Vec<Item>
+    needs { sql.Db } fails { sql.Error } {
+    let words: Vec<str> = []
+    for word in search_words(query) { if !words.contains(word) { words.push(word.clone()) } }
+    if words.is_empty() { return l.search(query, limit, only)? }
+    let all = candidates(["\"$word\"*" for word in words], only)?
+    let fits = [fit(item, words) for item in all]
+    let total = size()?.to_f64()
+    let worth = [std.f64.ln(1.0 + total / (1.0 + count_of(fits, at).to_f64())) for at in 0..words.len()]
+    let found: Vec<Find> = []
+    for at in 0..all.len() {
+        let share = 0.0
+        for word in 0..words.len() { share += worth[word] * fits[at][word].to_f64() }
+        // A match only in the page's own text is worth showing when there is nothing better.
+        found.push(Find { share: (share * 1_000.0).to_i64(), score: relevance(all[at], words), at })
+    }
+    found.sort_by { a, b =>
+        if a.share != b.share { b.share.cmp(a.share) } else if a.score != b.score { b.score.cmp(a.score) } else { all[b.at].id.cmp(all[a.at].id) }
+    }
+    found.truncate(if limit > 0 { limit.to_u64() } else { 0 })
+    [all[f.at].clone() for f in found]
+}
+
+@derive(Copy)
+priv struct Find { share: i64, score: i64, at: u64 }
+
+/// How many items have the word at `at`.
+priv fn count_of(fits: Vec<Vec<i64>>, at: u64) -> u64 {
+    let n: u64 = 0
+    for item in fits { if item[at] > 0 { n += 1 } }
+    n
+}
+
+/// How well an item fits each of the words. What names it, such as a tag, counts twice as much as what only mentions it.
+priv fn fit(item: Item, words: Vec<str>) -> Vec<i64> {
+    let best: Vec<i64> = [0 for _ in words]
+    for field in fields_of(item) {
+        let has = search_words(field.text)
+        for at in 0..words.len() {
+            best[at] = std.num.max(best[at], closeness(has, stem(words[at])) * (if field.names { 2 } else { 1 }))
+        }
+    }
+    best
+}
+
 /// The filter as a condition on `shelf`. Tags are stored as words between spaces.
 priv fn passes(only: Filter) -> sql.Query {
     let condition = sql"(${only.kind} = '' OR kind = ${only.kind})"
@@ -397,6 +445,15 @@ priv struct Match { score: i64, at: u64 }
 /// Blood's fts5 has neither `OR` nor `bm25`, so both happen here.
 priv fn matching(expressions: Vec<str>, words: Vec<str>, limit: i64, only: Filter) -> Vec<Item>
     needs { sql.Db } fails { sql.Error } {
+    let items = candidates(expressions, only)?
+    let matches = [Match { score: relevance(items[at], words), at } for at in 0..items.len()]
+    matches.sort_by(|a, b| if a.score == b.score { items[b.at].id.cmp(items[a.at].id) } else { b.score.cmp(a.score) })
+    matches.truncate(if limit > 0 { limit.to_u64() } else { 0 })
+    [items[m.at].clone() for m in matches]
+}
+
+/// Every item that fits at least one of the expressions.
+priv fn candidates(expressions: Vec<str>, only: Filter) -> Vec<Item> needs { sql.Db } fails { sql.Error } {
     let items: Vec<Item> = []
     let seen: Vec<i64> = []
     for expression in expressions {
@@ -410,40 +467,48 @@ priv fn matching(expressions: Vec<str>, words: Vec<str>, limit: i64, only: Filte
             }
         }
     }
-    let matches = [Match { score: relevance(items[at], words), at } for at in 0..items.len()]
-    matches.sort_by(|a, b| if a.score == b.score { items[b.at].id.cmp(items[a.at].id) } else { b.score.cmp(a.score) })
-    matches.truncate(if limit > 0 { limit.to_u64() } else { 0 })
-    [items[m.at].clone() for m in matches]
+    items
 }
 
 /// How well an item fits. The user's note and tags outrank an agent's words however many of those match, and an
 /// agent's outrank the reading's and the page's. A guess the user took over comes right after their own words.
 /// A match only in the page's own text counts for nothing.
 priv fn relevance(item: Item, words: Vec<str>) -> i64 {
+    let score = 0
+    for field in fields_of(item) {
+        let has = search_words(field.text)
+        for word in words { score += field.weight * closeness(has, stem(word)) }
+    }
+    score
+}
+
+/// Something that is known about an item, and how much a match in it counts.
+priv struct Field {
+    text: str
+    weight: i64
+    /// Says what it is, such as a tag. The others say more about it.
+    names: bool
+}
+
+priv fn fields_of(item: Item) -> Vec<Field> {
     let r = item.read() ?? Reading {}
     let e = item.evidence
     let agents = if item.own_tags is .Some(_) { [] } else { item.tags.clone() }
     let read = if item.own_tags is .Some(_) { [] } else { r.tags.clone() }
-    let fields: Vec<(str, i64)> = [
-        (item.note.clone(), if item.guessed { 1_000 } else { 10_000 })
-        (std.text.join(item.own_tags ?? [], " "), 9_000)
-        (std.text.join(agents, " "), 200)
-        (item.description.clone(), 150)
-        (r.heading.clone(), 10)
-        (std.text.join(read, " "), 8)
-        (item.kind(), 8)
-        (e.title.clone(), 6)
-        (match item.source { .Link(link) => link.clone(), .Image => "" }, 4)
-        (e.author.clone(), 4)
-        (std.text.join([font.family.clone() for font in e.fonts], " "), 4)
-        (r.keep.clone(), 2)
+    [
+        Field { text: item.note.clone(), weight: if item.guessed { 1_000 } else { 10_000 }, names: true }
+        Field { text: std.text.join(item.own_tags ?? [], " "), weight: 9_000, names: true }
+        Field { text: std.text.join(agents, " "), weight: 200, names: true }
+        Field { text: item.description.clone(), weight: 150, names: false }
+        Field { text: r.heading.clone(), weight: 10, names: true }
+        Field { text: std.text.join(read, " "), weight: 8, names: true }
+        Field { text: item.kind(), weight: 8, names: true }
+        Field { text: e.title.clone(), weight: 6, names: false }
+        Field { text: match item.source { .Link(link) => link.clone(), .Image => "" }, weight: 4, names: false }
+        Field { text: e.author.clone(), weight: 4, names: false }
+        Field { text: std.text.join([font.family.clone() for font in e.fonts], " "), weight: 4, names: false }
+        Field { text: r.keep.clone(), weight: 2, names: false }
     ]
-    let score = 0
-    for (text, weight) in fields {
-        let has = search_words(text)
-        for word in words { score += weight * closeness(has, stem(word)) }
-    }
-    score
 }
 
 /// 2 for a whole word, 1 for the start of one, so that `art` finds `art` before `article` and never `smart`.

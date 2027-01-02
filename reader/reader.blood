@@ -23,7 +23,8 @@ priv enum Trouble {
 @derive(std.Json) priv struct Checked { trouble: str, words: str }
 @derive(std.Json) priv struct Named { what: str, kind: str }
 @derive(std.Json) priv struct Labelled { label: str }
-@derive(std.Json) priv struct Tagged { tags: Vec<str> }
+@derive(std.Json) priv struct Parted { part: str }
+@derive(std.Json) priv struct Styled { tags: Vec<str> }
 @derive(std.Json) priv struct Noted { seen: str, keep: str, why: str }
 
 /// Reads one item, for `library.Library.read_next`. Nothing leaves this Mac.
@@ -44,34 +45,67 @@ priv fn study(page: library.Page) -> library.Reading needs { std.sys.Process } f
     // What it would say here is about the login form or the empty page.
     if fault is .Hides(why) { return library.Reading { fault: why.clone() } }
 
-    let words = page_words(page)
-    let named = ask<Named>(what_question(), page.pictures, "$words\n$WHAT_PROMPT") catch {
-        Trouble.Refused => ask<Named>(what_question(), page.pictures, "$NO_WORDS\n$WHAT_PROMPT")?
-        other => fail other
-    }
+    let named = name(page)?
     let label = ask<Labelled>(heading_question(), [], "Sentence: ${named.what}") catch {
         Trouble.Refused => Labelled { label: "" }
         other => fail other
     }
-    let seen = ask<Tagged>(tags_question(), page.pictures, "This is: ${named.what}\n$TAGS_PROMPT") catch {
-        // The sentence may repeat the page's words.
-        Trouble.Refused => ask<Tagged>(tags_question(), page.pictures, TAGS_PROMPT)?
-        other => fail other
-    }
+    let part = look_at<Parted>(part_question(), page, named.what, PART_PROMPT)? ?? Parted { part: "" }
+    let styled = look_at<Styled>(look_question(), page, named.what, LOOK_PROMPT)? ?? Styled { tags: [] }
     let noted = ask<Noted>(keep_question(), page.pictures, "What is worth borrowing here?") catch {
         // It can write without end here. What it said before is worth keeping without this.
         Trouble.Refused | Trouble.Failed(_) => Noted { seen: "", keep: "", why: "" }
         other => fail other
     }
-    let kind = ""
-    for (asked, name) in kinds() { if asked == named.kind { kind = name.clone() } }
+    let look = if styled.tags.is_empty() { "" } else { meaning(looks(), styled.tags[0]) }
+    let tags: Vec<str> = []
+    for tag in [meaning(parts(), part.part), look] { if !tag.is_empty() { tags.push(tag.clone()) } }
+    for tag in measured_tags(e) { if !tags.contains(tag) { tags.push(tag.clone()) } }
     library.Reading {
-        heading: short(label.label)
-        kind: kind.clone()
-        tags: judge_tags(seen.tags, kind, e)
+        heading: short(if label.label.trim().is_empty() { named.what } else { label.label })
+        kind: meaning(kinds(), named.kind)
+        tags
         keep: first_thing(noted.keep)
         fault: if fault is .Covers(why) { why.clone() } else { "" }
     }
+}
+
+/// Asks about the pictures, and says what they are. That may repeat the page's words, so a refusal is asked again
+/// without. An answer that is still missing then does not cost the others.
+priv fn look_at<T: std.Json>(q: Question, page: library.Page, what: str, prompt: str) -> Option<T>
+    needs { std.sys.Process } fails { Trouble } {
+    for words in ["This is: $what\n$prompt", prompt.clone()] {
+        let answer = ask<T>(q, page.pictures, words) catch {
+            Trouble.Refused => continue
+            other => fail other
+        }
+        return .Some(answer)
+    }
+    .None
+}
+
+/// What a choice stands for, or nothing when it is not one of them.
+priv fn meaning(choices: Vec<(str, str)>, answer: str) -> str {
+    for (asked, name) in choices { if asked == answer { return name.clone() } }
+    ""
+}
+
+/// Says what it is. About a page or a post its own words know best, and about a picture the picture does.
+priv fn name(page: library.Page) -> Named needs { std.sys.Process } fails { Trouble } {
+    let e = page.evidence
+    let (question, words, prompt) = if e.form == "image" || e.is_bare_file() { (picture_question(), hint(e), PICTURE_PROMPT) }
+        else { (what_question(), page_words(page), WHAT_PROMPT) }
+    ask<Named>(question, page.pictures, "$words\n$prompt") catch {
+        Trouble.Refused => ask<Named>(question, page.pictures, "$NO_WORDS\n$prompt")?
+        other => fail other
+    }
+}
+
+/// What was written with a picture. Not its title or author: on Pinterest those are the board and who saved it.
+priv fn hint(e: library.Evidence) -> str {
+    // "Discover and save your own Pins on Pinterest", in any language, is not about this one.
+    if e.is_bare_file() || e.summary.trim().is_empty() || e.summary.contains("Pinterest") { return NO_WORDS }
+    "$HINT ${cut(e.summary, 300)}"
 }
 
 const NO_WORDS: str = "There are no words with it."
@@ -80,8 +114,6 @@ const NO_WORDS: str = "There are no words with it."
 /// with a dash for an option.
 priv fn page_words(page: library.Page) -> str {
     let e = page.evidence
-    // It would take the name of the server for what the thing is.
-    if e.is_bare_file() { return NO_WORDS }
     let lines: Vec<str> = []
     if page.source is .Link(url) { lines.push("Site: ${library.site(url)}") }
     if !e.author.is_empty() { lines.push("By: ${cut(e.author, 100)}") }
@@ -123,23 +155,6 @@ priv fn judge(trouble: str, ground: f64, letters: u64) -> Fault {
     .None
 }
 
-/// The model's tags where the measurements allow them, and then what can be measured.
-priv fn judge_tags(seen: Vec<str>, kind: str, e: library.Evidence) -> Vec<str> {
-    let ground = if e.palette.is_empty() { 100.0 } else { e.palette[0].percent }
-    let kept: Vec<str> = []
-    for asked in seen {
-        for tag in tags() {
-            if put_to_model(tag) != asked || kept.contains(tag) { continue }
-            // It calls almost everything minimal. Pages that are have one colour nearly everywhere.
-            if tag == "minimal" && ground < 80.0 { continue }
-            if tag == "long-text" && kind != "article" { continue }
-            kept.push(tag.clone())
-        }
-    }
-    kept.append_move(measured_tags(e))
-    kept
-}
-
 priv fn measured_tags(e: library.Evidence) -> Vec<str> {
     let found: Vec<str> = []
     let share = 0.0
@@ -156,7 +171,9 @@ priv fn measured_tags(e: library.Evidence) -> Vec<str> {
     if share > 0.0 {
         if light / share < 0.3 { found.push("dark") } else if light / share > 0.8 { found.push("light") }
         // The palette has only the largest colours. What it leaves out may be many small ones, as in a grid of photos.
-        if vivid / share > 0.2 { found.push("colourful") } else if tinted < 1.0 && share > 95.0 { found.push("monochrome") }
+        if vivid / share > 0.2 { found.push("colourful") } else if tinted < 0.1 && share > 95.0 { found.push("monochrome") }
+        // Asked about it, the model calls almost everything minimal.
+        if e.palette[0].percent >= 90.0 { found.push("minimal") }
     }
     if !e.fonts.is_empty() && std.text.ascii_lower_str(e.fonts[0].family).contains("mono") { found.push("mono-type") }
     for media in e.media { if media.kind == "video" && !found.contains("video") { found.push("video") } }
@@ -232,7 +249,8 @@ priv fn first_thing(said: str) -> str {
     let line = plain(said)
     for mark in ["; ", ". "] { line = line[..line.find(mark) catch { std.NotFound { .. } => line.len() }].clone() }
     if line.ends_with(".") { line = line[..line.len() - 1].clone() }
-    cut(line, 320)
+    // Now and then it stops after "The".
+    if words_in(line).len() < 2 { "" } else { cut(line, 320) }
 }
 
 priv fn words_in(line: str) -> Vec<str> { [word.clone() for word in line.split(" ") if !word.is_empty()] }
@@ -272,7 +290,7 @@ priv fn ask<T: std.Json>(q: Question, pictures: Vec<str>, prompt: str) -> T need
 /// `fm` has one exit status for the terms, and only words for everything else.
 priv fn explain(status: std.sys.Exit, said: str) -> Trouble {
     if status == .Code(69) { return .Away(NO_TERMS) }
-    if said.contains("guardrail") { return .Refused }
+    if said.contains("guardrail") || said.contains("refused to answer") { return .Refused }
     if said.contains("Apple Intelligence is not enabled") { return .Away(SWITCHED_OFF) }
     if said.contains("not support Apple Intelligence") { return .Away(NOT_ABLE) }
     if said.contains("not available") || said.contains("not ready") || said.contains("unavailable") { return .Away(NOT_READY) }
